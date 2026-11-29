@@ -1,0 +1,556 @@
+package pe.boniface.medu.player
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.SystemClock
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.session.CacheBitmapLoader
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.FileDataSource
+import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import pe.boniface.medu.MeduApp
+import pe.boniface.medu.data.PlayState
+import pe.boniface.medu.data.SavedQueue
+import pe.boniface.medu.data.volumePercent
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import pe.boniface.medu.data.Track
+import pe.boniface.medu.ui.MainActivity
+import kotlin.math.pow
+
+/**
+ * Owns the ExoPlayer and the MediaSession: background playback, the media notification,
+ * lock screen and headset buttons. The UI talks to it through [PlayerConnection].
+ */
+@UnstableApi
+class PlaybackService : MediaSessionService() {
+    private var session: MediaSession? = null
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val app get() = (application as MeduApp).container
+    private var remote: RemoteLink? = null
+    private var echo: EchoReceiver? = null
+    private lateinit var exo: ExoPlayer
+    private var reporter: Reporter? = null
+    private var volumeWatch: android.database.ContentObserver? = null
+    private var volumeReceiver: android.content.BroadcastReceiver? = null
+    /**
+     * The library the player's queue belongs to (null = All Libraries). Saves go under it, never
+     * under a selection that changed since, and a switch saves it here before loading the new one.
+     */
+    private var queueLibrary: String? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val http = DefaultHttpDataSource.Factory()
+            .setUserAgent("MEDU-Android")
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(30_000)
+            .setAllowCrossProtocolRedirects(true)
+        val authed = ResolvingDataSource.Factory(DefaultDataSource.Factory(this, http)) { spec ->
+            val auth = app.backend.value?.authFor(spec.uri.toString())
+            if (auth != null) spec.withAdditionalHeaders(mapOf("Authorization" to auth)) else spec
+        }
+        // Played audio stays on disk, so replays and seeking back cost no data.
+        val streamed = CacheDataSource.Factory()
+            .setCache(cache(this))
+            .setUpstreamDataSourceFactory(authed)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        // Downloaded files play straight from storage, without a copy in the stream cache.
+        val cached = DataSource.Factory { LocalOrStreamed(FileDataSource(), streamed.createDataSource()) }
+        // A deep buffer rides out slow or patchy connections.
+        val load = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(30_000, 180_000, 1_500, 3_000)
+            .build()
+        val player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(cached))
+            .setLoadControl(load)
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                /* handleAudioFocus = */ true,
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setSeekBackIncrementMs(10_000)
+            .setSeekForwardIncrementMs(10_000)
+            .build()
+        exo = player
+        app.localPlayer = player
+        app.preferredOutput.value?.let(player::setPreferredAudioDevice)
+        reporter = Reporter(player).also(player::addListener)
+        player.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady) pausedLocally()
+            }
+        })
+        // MĒDU Party: other devices can see and control this phone while the service runs.
+        val link = RemoteLink(this, app, player, main) { reporter?.requestReport() }
+        remote = link
+        app.remoteLink = link
+        main.launch {
+            // Jellyfin's /socket doesn't depend on the MĒDU endpoints, so learning that the server is a
+            // MĒDU Server (a new session) doesn't reconnect it; a new account, library or name does.
+            val sameLink = { x: pe.boniface.medu.data.MusicBackend?, y: pe.boniface.medu.data.MusicBackend? ->
+                x?.session?.withMedu(false) == y?.session?.withMedu(false)
+            }
+            combine(app.backend.distinctUntilChanged(sameLink), app.store.settings) { b, s -> (if (s.offline) null else b) to s.allowRemote }
+                .distinctUntilChanged()
+                .collect { (b, allow) -> link.update(b, allow) }
+        }
+        // MĒDU Echo: live audio from the user's computers, mixed over the music.
+        val echoes = EchoReceiver(this, app, main, ::showEchoAsk)
+        echo = echoes
+        main.launch {
+            combine(app.backend, app.medu, app.store.settings) { b, medu, s -> if (medu && !s.offline) b else null }
+                .distinctUntilChanged()
+                .collect { echoes.update(it) }
+        }
+        // Echo starting or stopping, the app shown or left: keep the phone reachable (or let it go).
+        main.launch {
+            combine(EchoHub.live.map { it.isNotEmpty() }.distinctUntilChanged(), app.uiSeenAt) { _, _ -> }
+                .collect { recheckReachable() }
+        }
+        // The media notification gets "Leave live audio" while a stream plays.
+        main.launch {
+            EchoHub.live.map { it.isNotEmpty() }.distinctUntilChanged().collect { on ->
+                session?.setCustomLayout(
+                    if (on) com.google.common.collect.ImmutableList.of(
+                        androidx.media3.session.CommandButton.Builder()
+                            .setDisplayName("Leave live audio")
+                            .setIconResId(android.R.drawable.ic_menu_close_clear_cancel)
+                            .setSessionCommand(androidx.media3.session.SessionCommand(ECHO_LEAVE, android.os.Bundle.EMPTY))
+                            .build()
+                    ) else com.google.common.collect.ImmutableList.of()
+                )
+            }
+        }
+        // Volume changes (hardware keys, other apps) go out with the next report.
+        volumeWatch = object : android.database.ContentObserver(android.os.Handler(mainLooper)) {
+            override fun onChange(selfChange: Boolean) { reporter?.requestReport() }
+        }.also { contentResolver.registerContentObserver(android.provider.Settings.System.CONTENT_URI, true, it) }
+        // Settings.System is written up to a second late (and not on every device): the broadcast is immediate.
+        volumeReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context, intent: Intent) {
+                val stream = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1)
+                if (stream == -1 || stream == android.media.AudioManager.STREAM_MUSIC) reporter?.requestReport()
+            }
+        }.also {
+            val filter = android.content.IntentFilter().apply {
+                addAction("android.media.VOLUME_CHANGED_ACTION")
+                addAction("android.media.STREAM_MUTE_CHANGED_ACTION")
+            }
+            androidx.core.content.ContextCompat.registerReceiver(this, it, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        }
+
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        session = MediaSession.Builder(this, player)
+            .setSessionActivity(open)
+            // Wide covers (e.g. video thumbnails) show as their centre square everywhere.
+            .setBitmapLoader(CacheBitmapLoader(SquareBitmapLoader(DataSourceBitmapLoader(this))))
+            .setCallback(object : MediaSession.Callback {
+                override fun onConnect(mediaSession: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+                    val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                        .add(androidx.media3.session.SessionCommand(ECHO_LEAVE, android.os.Bundle.EMPTY)).build()
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(mediaSession).setAvailableSessionCommands(commands).build()
+                }
+
+                override fun onCustomCommand(
+                    session: MediaSession, controller: MediaSession.ControllerInfo,
+                    customCommand: androidx.media3.session.SessionCommand, args: android.os.Bundle,
+                ): ListenableFuture<androidx.media3.session.SessionResult> {
+                    if (customCommand.customAction == ECHO_LEAVE) EchoHub.leaveAll()
+                    return Futures.immediateFuture(androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS))
+                }
+
+                // Controllers may drop MediaItem.localConfiguration; the URI also travels in requestMetadata.
+                override fun onAddMediaItems(
+                    mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>,
+                ): ListenableFuture<MutableList<MediaItem>> = Futures.immediateFuture(
+                    mediaItems.map { item ->
+                        if (item.localConfiguration != null) item
+                        else item.buildUpon().setUri(item.requestMetadata.mediaUri).build()
+                    }.toMutableList()
+                )
+            })
+            .build()
+        queueLibrary = app.store.settings.value.libraryId
+        restore(player)
+        // Each library keeps its own queue: switching saves this one (where it was) and puts the
+        // new library's back, paused. Switching back brings this one back as it was.
+        main.launch {
+            app.store.settings.map { it.libraryId }.distinctUntilChanged().collect { lib ->
+                if (lib == queueLibrary) return@collect
+                saving?.cancel()
+                save(player)
+                app.player.stopRadio()
+                // Stopped, and reported so (the transition to nothing reports the track stopped).
+                player.pause()
+                player.stop()
+                player.clearMediaItems()
+                queueLibrary = lib
+                restore(player)
+            }
+        }
+        // While this phone controls another device, the notification and volume keys drive that device.
+        val stand = RemoteDevicePlayer(app.player)
+        main.launch { app.player.state.collect { stand.refresh() } }
+        // Follows ConnectManager's mode. Commands are routed by ConnectManager's state, not by which
+        // player the session holds, so the swap only moves the notification and system controls.
+        main.launch {
+            // Also while the account's last state is shown (nothing plays anywhere): the notification
+            // shows it and its Play continues it here, not this phone's stale local queue.
+            combine(app.connect.target, app.connect.idle) { t, i -> t != null || i != null }.distinctUntilChanged().collect { remote ->
+                val want = if (remote) stand else player
+                if (session?.player !== want) session?.player = want
+            }
+        }
+    }
+
+    /** Put the last queue back, paused, so Play continues where the user left off. */
+    private fun restore(player: ExoPlayer) {
+        val saved = app.store.queue(queueLibrary)
+        if (app.backend.value == null) return
+        if (saved.tracks.isEmpty() || player.mediaItemCount > 0) return
+        val current = saved.tracks.getOrNull(saved.index)
+        val pairs = saved.tracks.mapNotNull { t -> PlayerConnection.playable(app, t)?.let { t to it } }
+        if (pairs.isEmpty()) return
+        val index = pairs.indexOfFirst { it.first === current }
+        player.setMediaItems(pairs.map { it.second }, index.coerceAtLeast(0), if (index >= 0) saved.positionMs else 0L)
+        player.prepare()
+        // The radio that was filling it carries on when it plays.
+        app.player.resumeRadio(saved.radio)
+    }
+
+    /** Listen / Ignore from the "Ask first" notification. */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val stream = intent?.getStringExtra(EXTRA_STREAM)
+        when (intent?.action) {
+            ACTION_ECHO_LISTEN -> { stream?.let(EchoHub::listen); return START_NOT_STICKY }
+            ACTION_ECHO_IGNORE -> { stream?.let(EchoHub::ignore); return START_NOT_STICKY }
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun showEchoAsk(ask: EchoAsk?) {
+        val nm = getSystemService(android.app.NotificationManager::class.java)
+        if (ask == null) return nm.cancel(ECHO_NOTIFICATION)
+        nm.createNotificationChannel(
+            android.app.NotificationChannel(ECHO_CHANNEL, "MĒDU Echo", android.app.NotificationManager.IMPORTANCE_HIGH)
+                .apply { description = "Live audio offered by your computers" }
+        )
+        fun action(act: String, code: Int) = PendingIntent.getService(
+            this, code, Intent(this, PlaybackService::class.java).setAction(act).putExtra(EXTRA_STREAM, ask.stream),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = androidx.core.app.NotificationCompat.Builder(this, ECHO_CHANNEL)
+            .setSmallIcon(pe.boniface.medu.R.drawable.ic_notification)
+            .setContentTitle("Echo from ${ask.from}")
+            .setContentText("Hear what ${ask.from} is playing, over your music")
+            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .addAction(0, "Listen", action(ACTION_ECHO_LISTEN, 1))
+            .addAction(0, "Ignore", action(ACTION_ECHO_IGNORE, 2))
+            .build()
+        runCatching { nm.notify(ECHO_NOTIFICATION, n) }
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+
+    /** When local playback last paused (elapsed ms). */
+    private var pausedAt = 0L
+    private var reachableEnd: Job? = null
+
+    /**
+     * Stay a foreground service for a while after pausing, while other devices may control this
+     * phone. Without one, Android cuts a background app's network (Android 15: APP_BACKGROUND;
+     * earlier: Doze), and the desktop can no longer reach the phone to move the music here.
+     */
+    private fun stayReachable(session: MediaSession): Boolean {
+        // A notification is needed to stay in the foreground: this phone's queue, or the followed one.
+        if (!::exo.isInitialized || session.player.mediaItemCount == 0) return false
+        val s = app.store.settings.value
+        if (!s.allowRemote || s.offline || !app.medu.value) return false
+        // Playing, listening to Echo, or recently paused / used: other devices may want this phone.
+        if (exo.playWhenReady || EchoHub.live.value.isNotEmpty()) return true
+        return SystemClock.elapsedRealtime() - lastUse() < REACHABLE_MS
+    }
+
+    private fun lastUse() = maxOf(pausedAt, app.uiSeenAt.value, createdAt)
+    private val createdAt = SystemClock.elapsedRealtime()
+
+    /** Re-decide foreground now, and once more when the reachable window ends. */
+    private fun recheckReachable() {
+        session?.let { onUpdateNotification(it, false) }
+        reachableEnd?.cancel()
+        reachableEnd = main.launch {
+            delay((lastUse() + REACHABLE_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0) + 1_000)
+            // Long enough: let Android treat the idle player as idle again.
+            session?.let { onUpdateNotification(it, false) }
+        }
+    }
+
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        super.onUpdateNotification(session, startInForegroundRequired || stayReachable(session))
+    }
+
+    private fun pausedLocally() {
+        pausedAt = SystemClock.elapsedRealtime()
+        recheckReachable()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val p = if (::exo.isInitialized) exo else session?.player
+        if (p == null || !p.playWhenReady || p.mediaItemCount == 0) stopSelf()
+    }
+
+    override fun onDestroy() {
+        if (app.localPlayer === exo) app.localPlayer = null
+        remote?.close()
+        remote = null
+        app.remoteLink = null
+        echo?.close()
+        echo = null
+        volumeWatch?.let(contentResolver::unregisterContentObserver)
+        volumeWatch = null
+        volumeReceiver?.let { runCatching { unregisterReceiver(it) } }
+        volumeReceiver = null
+        session?.run {
+            save(exo)
+            exo.release()
+            release()
+        }
+        session = null
+        io.cancel()
+        main.cancel()
+        super.onDestroy()
+    }
+
+    private fun save(player: Player) {
+        if (app.backend.value == null) return
+        val tracks = (0 until player.mediaItemCount).mapNotNull { PlayerConnection.trackOf(player.getMediaItemAt(it)) }
+        app.store.saveQueue(queueLibrary, SavedQueue(tracks, player.currentMediaItemIndex.coerceAtLeast(0), player.currentPosition.coerceAtLeast(0), app.player.radioSnapshot()))
+    }
+
+    private var saving: Job? = null
+
+    /**
+     * Saves the queue once things settle, encoding it off the main thread: doing it on every
+     * track change stalled the UI (the mini player's slide froze, then jumped).
+     */
+    private fun saveSoon(player: Player) {
+        if (app.backend.value == null) return
+        saving?.cancel()
+        saving = main.launch {
+            delay(1500)
+            val tracks = (0 until player.mediaItemCount).mapNotNull { PlayerConnection.trackOf(player.getMediaItemAt(it)) }
+            val q = SavedQueue(tracks, player.currentMediaItemIndex.coerceAtLeast(0), player.currentPosition.coerceAtLeast(0), app.player.radioSnapshot())
+            val lib = queueLibrary
+            io.launch { app.store.saveQueue(lib, q) }
+        }
+    }
+
+    /** Reports playback to the server, applies loudness levels and keeps the saved queue fresh. */
+    private inner class Reporter(private val player: ExoPlayer) : Player.Listener {
+        private var current: Track? = null
+        private var lastPos = 0L
+        private var ticker: Job? = null
+        private var pending: Job? = null
+        /** The track a start report went out for; Jellyfin only keeps the queue from start reports. */
+        private var started: String? = null
+        private val audio = getSystemService(android.media.AudioManager::class.java)
+
+        /** Volume, repeat, shuffle and the queue, sent with each report. */
+        fun playState(): PlayState {
+            val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+            val step = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+            val muted = android.os.Build.VERSION.SDK_INT >= 23 && audio.isStreamMute(android.media.AudioManager.STREAM_MUSIC)
+            return PlayState(
+                volume = volumePercent(step, max),
+                muted = muted,
+                repeatMode = player.repeatMode,
+                shuffle = app.player.state.value.shuffle,
+                queue = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId },
+                index = player.currentMediaItemIndex.coerceAtLeast(0),
+            )
+        }
+
+        /** Report now-ish: at most one report every 300 ms, so a burst of changes sends one. */
+        fun requestReport() {
+            if (pending?.isActive == true) return
+            pending = main.launch {
+                delay(300)
+                val b = app.backend.value ?: return@launch
+                val id = player.currentMediaItem?.mediaId ?: run {
+                    android.util.Log.d("MEDU", "Report skipped: nothing loaded")
+                    return@launch
+                }
+                if (player.playbackState == Player.STATE_IDLE) {
+                    android.util.Log.d("MEDU", "Report skipped: player idle")
+                    return@launch
+                }
+                val pos = player.currentPosition
+                val paused = !player.isPlaying
+                val state = playState()
+                io.launch { runCatching { b.reportProgress(id, pos, paused, state) } }
+            }
+        }
+
+        override fun onRepeatModeChanged(repeatMode: Int) = requestReport()
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val prev = current
+            val prevPos = lastPos
+            current = mediaItem?.let(PlayerConnection::trackOf)
+            lastPos = 0
+            applyGain()
+            val backend = app.backend.value ?: return
+            val next = current
+            val state = playState()
+            // Read on the main thread: ExoPlayer throws when touched from `io`, and runCatching
+            // hid that, so no start report went out and other devices saw the new track only
+            // at the next 10 s progress tick.
+            val playing = player.playWhenReady
+            io.launch {
+                runCatching { if (prev != null) backend.reportStopped(prev.id, prevPos) }
+                runCatching { if (next != null && playing) backend.reportStart(next.id, state) }
+            }
+            started = if (next != null && playing) next.id else null
+            saveSoon(player)
+        }
+
+        private fun applyGain() {
+            val gain = current?.gainDb
+            player.volume = if (app.store.settings.value.normalize && gain != null) 10f.pow(gain / 20f).coerceIn(0.05f, 1f) else 1f
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            // The UI's controller sees the stand-in player while following; tell it about this phone's own.
+            app.player.setLocalPlaying(isPlaying)
+            val t = current ?: player.currentMediaItem?.let(PlayerConnection::trackOf)?.also { current = it }
+            lastPos = player.currentPosition
+            saveSoon(player)
+            ticker?.cancel()
+            if (isPlaying) {
+                applyGain()
+                ticker = main.launch {
+                    while (isActive) {
+                        delay(10_000)
+                        lastPos = player.currentPosition
+                        val b = app.backend.value
+                        val id = current?.id
+                        val state = playState()
+                        if (b != null && id != null) io.launch { runCatching { b.reportProgress(id, lastPos, false, state) } }
+                        saveSoon(player)
+                    }
+                }
+            }
+            val backend = app.backend.value ?: return
+            t ?: return
+            val pos = lastPos
+            val state = playState()
+            if (isPlaying && started != t.id) {
+                // Loaded paused (a restored queue, or a play command from another device) and now playing.
+                started = t.id
+                io.launch { runCatching { backend.reportStart(t.id, state); backend.reportProgress(t.id, pos, false, state) } }
+                return
+            }
+            io.launch { runCatching { backend.reportProgress(t.id, pos, paused = !isPlaying, state = state) } }
+        }
+
+        override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+            lastPos = if (old.mediaItemIndex == new.mediaItemIndex) new.positionMs else old.positionMs
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) requestReport()
+        }
+
+        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                saveSoon(player)
+                requestReport()
+            }
+        }
+    }
+
+    companion object {
+        const val ECHO_LEAVE = "pe.boniface.medu.ECHO_LEAVE"
+        private const val ACTION_ECHO_LISTEN = "pe.boniface.medu.ECHO_LISTEN"
+        private const val ACTION_ECHO_IGNORE = "pe.boniface.medu.ECHO_IGNORE"
+        private const val EXTRA_STREAM = "stream"
+        private const val ECHO_CHANNEL = "echo"
+        private const val ECHO_NOTIFICATION = 7301
+        private var shared: SimpleCache? = null
+
+        @Synchronized
+        fun cache(service: android.content.Context): SimpleCache = shared ?: SimpleCache(
+            service.cacheDir.resolve("audio"),
+            LeastRecentlyUsedCacheEvictor(1024L * 1024 * 1024),
+            StandaloneDatabaseProvider(service),
+        ).also { shared = it }
+
+    }
+}
+
+/** Reads file:// URIs (downloads) directly and everything else through the streaming cache. */
+@UnstableApi
+private class LocalOrStreamed(private val local: DataSource, private val remote: DataSource) : DataSource {
+    private var current: DataSource? = null
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        local.addTransferListener(transferListener)
+        remote.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val source = if (dataSpec.uri.scheme == "file") local else remote
+        current = source
+        return source.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = current!!.read(buffer, offset, length)
+
+    override fun getUri(): android.net.Uri? = current?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = current?.responseHeaders ?: emptyMap()
+
+    override fun close() {
+        try {
+            current?.close()
+        } finally {
+            current = null
+        }
+    }
+}
+
+/** How long a paused phone stays reachable for other devices (as Spotify keeps its notification). */
+private const val REACHABLE_MS = 30 * 60_000L

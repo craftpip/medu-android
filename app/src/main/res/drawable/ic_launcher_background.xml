@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MĒDU app icon (desktop ui/icons/app-icon.svg, "circle light"): the disc's colour. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#FFE9EEF5" />
+</shape>
