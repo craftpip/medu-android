@@ -38,13 +38,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Signing key
         # The release APK is signed with the same key as every earlier MĒDU APK, so installed apps
-        # update in place. Gradle picks it up from the standard debug-key location.
+        # update in place. app/build.gradle.kts reads it from MEDU_KEYSTORE.
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
           [ -n "$KEYSTORE_B64" ] || { echo "::error::The ANDROID_KEYSTORE_B64 secret is not set (see RELEASING.md)"; exit 1; }
-          mkdir -p ~/.android
-          echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/medu.keystore"
+          echo "MEDU_KEYSTORE=$RUNNER_TEMP/medu.keystore" >> "$GITHUB_ENV"
       - run: ./gradlew --no-daemon assembleRelease
       - name: Check the signature
         run: |

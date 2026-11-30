@@ -18,13 +18,22 @@ android {
         versionName = "0.1.0"
     }
 
+    signingConfigs {
+        // Every MĒDU APK is signed with this one key so installed apps update in place (RELEASING.md).
+        // MEDU_KEYSTORE points at it on GitHub; locally it's this machine's ~/.android/debug.keystore.
+        create("medu") {
+            storeFile = file(System.getenv("MEDU_KEYSTORE") ?: "${System.getProperty("user.home")}/.android/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed with the debug key so the release APK installs directly; use your own key to publish.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("medu")
         }
     }
     compileOptions {
