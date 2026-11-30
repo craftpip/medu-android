@@ -1,7 +1,7 @@
 # MĒDU for Android
 
-Jellyfin music player for Android, the phone companion of the MĒDU desktop app
-(`~/space/medu`). Package `pe.boniface.medu`. Kotlin + Jetpack Compose, Media3 (ExoPlayer) for playback.
+Jellyfin music player for Android, the phone companion of the
+[MĒDU desktop app](https://github.com/craftpip/medu). Package `pe.boniface.medu`. Kotlin + Jetpack Compose, Media3 (ExoPlayer) for playback.
 
 ## Features
 
@@ -26,6 +26,12 @@ Jellyfin music player for Android, the phone companion of the MĒDU desktop app
 
 Not yet: Android Auto, Quick Connect, multiple accounts.
 
+## Download
+
+Get the APK from [Releases](https://github.com/craftpip/medu-android/releases/latest) (Android 8.0
+or later). Also part of MĒDU: the [desktop app](https://github.com/craftpip/medu) for Linux, Windows
+and macOS, and [MĒDU Server](https://github.com/craftpip/medu-server) (optional).
+
 ## Build
 
 Toolchain lives in `$HOME`: JDK 17 at `~/.local/jdk/jdk-17.0.21+9`, Gradle 8.10.2 at
@@ -37,8 +43,7 @@ export JAVA_HOME=~/.local/jdk/jdk-17.0.21+9
 # → app/build/outputs/apk/release/app-release.apk (also copied to dist/MEDU.apk)
 ```
 
-The release APK is signed with the debug key so it installs directly; sign with your own key
-before publishing to a store.
+Releases are built and signed by GitHub Actions from a version tag; see [RELEASING.md](RELEASING.md).
 
 ## Code layout
 

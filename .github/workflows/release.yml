@@ -1,0 +1,68 @@
+# Builds the release APK and publishes a GitHub release with it.
+# Runs when a version tag (v1.2.3) is pushed; RELEASING.md has the steps. Can also be re-run by
+# hand for an existing tag, which replaces that release's files.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and publish (e.g. v0.1.0)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Tag matches versionName and has release notes
+        run: |
+          version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          [ "$TAG" = "v$version" ] || { echo "::error::Tag $TAG does not match versionName $version"; exit 1; }
+          [ -s "docs/releases/$TAG.md" ] || { echo "::error::docs/releases/$TAG.md is missing"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Signing key
+        # The release APK is signed with the same key as every earlier MĒDU APK, so installed apps
+        # update in place. Gradle picks it up from the standard debug-key location.
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          [ -n "$KEYSTORE_B64" ] || { echo "::error::The ANDROID_KEYSTORE_B64 secret is not set (see RELEASING.md)"; exit 1; }
+          mkdir -p ~/.android
+          echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+      - run: ./gradlew --no-daemon assembleRelease
+      - name: Check the signature
+        run: |
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+          "$apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk | grep SHA-256
+          "$apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk \
+            | grep -q 669697ccf5e5866e975394d68de3da020b11314ed90cc0a52f152013e20a507e \
+            || { echo "::error::APK is not signed with the MĒDU key"; exit 1; }
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir out
+          cp app/build/outputs/apk/release/app-release.apk "out/medu-android-$VERSION.apk"
+          (cd out && sha256sum * > SHA256SUMS)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file "docs/releases/$TAG.md"
+            gh release upload "$TAG" out/* --clobber
+          else
+            gh release create "$TAG" out/* --title "MĒDU for Android $VERSION" --notes-file "docs/releases/$TAG.md"
+          fi
