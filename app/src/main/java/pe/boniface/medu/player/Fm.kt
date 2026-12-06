@@ -21,6 +21,7 @@ import pe.boniface.medu.data.CAPTURE
 import pe.boniface.medu.data.FULL
 import pe.boniface.medu.data.FmStation
 import pe.boniface.medu.data.Track
+import pe.boniface.medu.data.TunedStation
 import pe.boniface.medu.data.LOCK
 import pe.boniface.medu.data.bandPlace
 import pe.boniface.medu.data.byDial
@@ -78,7 +79,11 @@ class Fm(private val app: AppContainer) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     /** The station this phone is tuned to: by queue position, each song's id and when it starts on the station's clock (ms). */
-    private class Live(val id: String, val name: String, val offset: Long, val ids: MutableList<String>, val starts: MutableList<Long>) {
+    private class Live(
+        val id: String, val name: String, val offset: Long, val ids: MutableList<String>, val starts: MutableList<Long>,
+        /** The station as playback reports name it to other devices. */
+        val tag: TunedStation,
+    ) {
         var fetching = false
     }
 
@@ -133,6 +138,9 @@ class Fm(private val app: AppContainer) {
     private var selfPausing = false
 
     val isLive: Boolean get() = live != null
+
+    /** The station this phone is tuned to, for playback reports (so other devices show it as live); null when not. */
+    val tuned: TunedStation? get() = live?.tag
 
     private val listener = object : Player.Listener {
         override fun onEvents(p: Player, events: Player.Events) {
@@ -258,7 +266,10 @@ class Fm(private val app: AppContainer) {
         app.places.keep(p)
         app.player.forgetQueueState()
         if (live == null) repeatBefore = p.repeatMode
-        live = Live(station.id, fmLabel(station), offset, onAir.mapTo(ArrayList()) { it.first.track.id }, onAir.mapTo(ArrayList()) { it.first.start })
+        live = Live(
+            station.id, fmLabel(station), offset, onAir.mapTo(ArrayList()) { it.first.track.id }, onAir.mapTo(ArrayList()) { it.first.start },
+            TunedStation(station.id, station.name, station.frequency),
+        )
         p.repeatMode = Player.REPEAT_MODE_OFF
         p.setMediaItems(onAir.map { it.second }, 0, (at * 1000).toLong())
         p.prepare()

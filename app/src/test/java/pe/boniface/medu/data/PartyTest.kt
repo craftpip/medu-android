@@ -13,10 +13,13 @@ import pe.boniface.medu.connect.JfPlayState
 import pe.boniface.medu.connect.JfQueueEntry
 import pe.boniface.medu.connect.JfSession
 import pe.boniface.medu.connect.sessionDevices
+import pe.boniface.medu.connect.remoteView
 import pe.boniface.medu.connect.sessionQueue
 import pe.boniface.medu.player.RemoteCommand
 import pe.boniface.medu.player.parseRemote
 import pe.boniface.medu.player.reconnectDelay
+import pe.boniface.medu.ui.liveLabel
+import pe.boniface.medu.ui.stationUi
 
 class PartyTest {
     // ------------------------------------------------------------ socket messages
@@ -67,6 +70,22 @@ class PartyTest {
         assertEquals(listOf("t1", "t2", "t3"), q)
         assertEquals("q1", b["PlaylistItemId"]!!.jsonPrimitive.content)
         assertFalse("ShuffleMode" in reportBody("t", 0, true, null))
+    }
+
+    @Test
+    fun reportNamesTheStationTunedTo() {
+        val queue = listOf("s1", "s2")
+        val live = reportBody("s1", 30_000, false, PlayState(50, false, 0, false, queue, 0, TunedStation("st1", "Midnight FM", "98.3")))
+        assertEquals("""{"Id":"st1","Name":"Midnight FM","Frequency":"98.3"}""", live["MeduFm"].toString())
+        // The rest of the report is as for any song.
+        assertEquals("s1", live["ItemId"]!!.jsonPrimitive.content)
+        assertEquals("q0", live["PlaylistItemId"]!!.jsonPrimitive.content)
+        // A station without a frequency still says so, with an empty one.
+        val bare = reportBody("s1", 0, true, PlayState(50, false, 0, false, queue, 0, TunedStation("st2", "Lo-fi", "")))
+        assertEquals("""{"Id":"st2","Name":"Lo-fi","Frequency":""}""", bare["MeduFm"].toString())
+        // Not tuned in: no MeduFm at all.
+        assertFalse("MeduFm" in reportBody("t1", 0, false, PlayState(50, false, 0, false, queue, 0)))
+        assertFalse("MeduFm" in reportBody("t1", 0, false, null))
     }
 
     @Test
@@ -145,6 +164,54 @@ class PartyTest {
         assertEquals(70, pc.volume)
         assertTrue(pc.muted)
         assertEquals(DeviceKind.Computer, pc.kind)
+    }
+
+    @Test
+    fun parsesTheStationADeviceIsTunedTo() {
+        fun device(id: String, nowPlaying: String) = """{"device_id":"$id","name":"$id","client":"MEDU","online":true,"controllable":true,"now_playing":$nowPlaying}"""
+        val song = """"track":{"id":"t1","name":"Song","duration_seconds":200},"paused":false,"position_seconds":10"""
+        val json = """{"devices":[
+          ${device("fm", """{$song,"fm":{"id":"st1","name":"Midnight FM","frequency":"98.3"}}""")},
+          ${device("bare", """{$song,"fm":{"id":"st2","name":"Lo-fi"}}""")},
+          ${device("null", """{$song,"fm":null}""")},
+          ${device("old", "{$song}")}
+        ]}"""
+        val d = parseDevices(json) { id, _ -> "img/$id" }.associateBy { it.id }
+        assertEquals(TunedStation("st1", "Midnight FM", "98.3"), d["fm"]!!.playing!!.fm)
+        // The song on air is still the track.
+        assertEquals("Song", d["fm"]!!.playing!!.track.title)
+        assertEquals(TunedStation("st2", "Lo-fi", ""), d["bare"]!!.playing!!.fm)
+        assertNull(d["null"]!!.playing!!.fm)
+        // Older servers don't send it.
+        assertNull(d["old"]!!.playing!!.fm)
+        assertEquals("Song", d["old"]!!.playing!!.track.title)
+        // The devices socket carries the same.
+        val pushed = parseDevicesMessage("""{"type":"devices",${json.trim().removePrefix("{")}""") { id, _ -> id }!!
+        assertEquals("st1", pushed.byId("fm")!!.playing!!.fm!!.id)
+        assertNull(pushed.byId("old")!!.playing!!.fm)
+    }
+
+    @Test
+    fun aDeviceOnAStationShowsLive() {
+        val st = TunedStation("st1", "Midnight FM", "98.3")
+        val t = Track("t1", "Song", durationMs = 200_000)
+        val pc = Device("pc", "s", "PC", "MEDU", true, true, false, null, DevicePlayback(t, false, 10_000, 5, fm = st), null, 50, false)
+        val shown = remoteView(pc, 0, null, null, { it }, 0)
+        assertEquals(st, shown.fm)
+        // A blank push between its songs keeps it live; an ordinary song doesn't.
+        assertEquals(st, remoteView(pc.copy(playing = null), 1_000, shown, null, { it }, 1_000).fm)
+        assertNull(remoteView(pc.copy(playing = DevicePlayback(t, false, 0, 5)), 1_000, shown, null, { it }, 1_000).fm)
+        // As this phone's own live station looks.
+        val ui = stationUi(st)
+        assertTrue(ui.live)
+        assertEquals("st1", ui.liveId)
+        assertEquals("98.3 Midnight FM", ui.name)
+        assertEquals(98.3f, ui.mhz, 0.001f)
+        assertEquals("98.3 · LIVE", liveLabel(ui.mhz))
+        assertFalse(ui.meter || ui.loading)
+        val bare = stationUi(TunedStation("st2", "Lo-fi", ""))
+        assertEquals("Lo-fi", bare.name)
+        assertEquals("LIVE", liveLabel(bare.mhz))
     }
 
     @Test

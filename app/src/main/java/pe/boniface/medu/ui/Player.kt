@@ -28,6 +28,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.launch
 import pe.boniface.medu.data.Track
+import pe.boniface.medu.data.TunedStation
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -332,15 +333,46 @@ private fun MiniTrackPager(
 fun MiniPlayer(state: PlayerUi, onOpen: () -> Unit) {
     val a = LocalActions.current
     val t = state.track ?: return
-    // MĒDU FM is this phone's own: another device's state shows as usual.
-    val fm = a.app.fm.ui.collectAsStateWithLifecycle().value.takeIf { state.remote == null && state.resume == null } ?: FmUi()
+    // This phone's station, or the station the device it controls is tuned to, shows live.
+    val fm = shownFm(state)
     TintedMiniPlayer(
         state, position(state),
         MiniActions(
             open = onOpen, menu = { a.trackMenu = TrackMenu(t) }, toggle = a.player::toggle, next = a.player::next,
             previousTrack = a.player::previousTrack, devices = { a.devices = DevicePick() },
         ),
-        fm, dialActions(),
+        // The dial tunes this phone: not while another device is shown.
+        fm, dialActions().takeIf { state.remote == null },
+    )
+}
+
+/**
+ * MĒDU FM as the player shows it: this phone's own station (and its dial), the station the device
+ * it controls is tuned to (live, without the dial), or nothing (another device's ordinary song,
+ * or the account's last state).
+ */
+@Composable
+fun shownFm(state: PlayerUi): FmUi {
+    val local = LocalActions.current.app.fm.ui.collectAsStateWithLifecycle().value
+    val r = state.remote
+    return when {
+        r != null -> r.fm?.let(::stationUi) ?: FmUi()
+        state.resume != null -> FmUi()
+        else -> local
+    }
+}
+
+/**
+ * Another device's station as this phone's own live one looks: "98.3 Midnight FM" in the artist
+ * line and "98.3 · LIVE" by the glowing bar ("LIVE" alone when it has no frequency). Never loading
+ * and never the meter: the dial is the other device's.
+ */
+fun stationUi(s: TunedStation): FmUi {
+    val f = s.frequency.trim()
+    return FmUi(
+        liveId = s.id,
+        name = if (f.isEmpty()) s.name else "$f ${s.name}",
+        mhz = f.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: 0f,
     )
 }
 
@@ -559,7 +591,7 @@ fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
     val a = LocalActions.current
     val t = state.track ?: return
     var showQueue by remember { mutableStateOf(false) }
-    val fm = a.app.fm.ui.collectAsStateWithLifecycle().value.takeIf { state.remote == null && state.resume == null } ?: FmUi()
+    val fm = shownFm(state)
     val dial = rememberDial(fm)
     // How far the player is pulled down. It follows the finger exactly; a release closes it from
     // where it is (never springing back up first), or springs it back when it wasn't pulled far enough.
@@ -776,7 +808,7 @@ private fun Controls(state: PlayerUi, queueOpen: Boolean, fm: FmUi, dial: Dial, 
             // While live the whole bar glows, and "98.3 · LIVE" stands in for the times; the meter
             // takes the same place, its line where the bar's is.
             val mhz = animatedMhz(fm.mhz)
-            LiveOrMeter(fm, dial, lineY = SeekHeight / 2, height = SeekHeight + LiveTimes, dialActions(), accent = C.p.accent) {
+            LiveOrMeter(fm, dial, lineY = SeekHeight / 2, height = SeekHeight + LiveTimes, dialActions().takeIf { state.remote == null }, accent = C.p.accent) {
                 Column(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxWidth().height(SeekHeight), contentAlignment = Alignment.CenterStart) {
                         if (fm.live) LiveBar(fm.loading, state.isPlaying, Color.White.copy(alpha = 0.9f), C.p.accent, C.p.track, 4.dp)
@@ -1140,7 +1172,8 @@ private fun SeekBar(frac: Float, onSeek: (Float) -> Unit, onDone: () -> Unit, fi
 @Composable
 internal fun QueueView(state: PlayerUi, fm: FmUi = FmUi()) {
     val a = LocalActions.current
-    if (fm.live && state.remote == null) return OnAirQueue(state, fm)
+    // A station live here or on the device shown: what is on air, nothing to reorder.
+    if (fm.live) return OnAirQueue(state, fm)
     // Spotify style: only the playing track and what comes next; no history.
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()

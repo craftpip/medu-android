@@ -414,7 +414,7 @@ class PlaybackService : MediaSessionService() {
         private var started: String? = null
         private val audio = getSystemService(android.media.AudioManager::class.java)
 
-        /** Volume, repeat, shuffle and the queue, sent with each report. */
+        /** Volume, repeat, shuffle, the queue and the FM station tuned to, sent with each report. */
         fun playState(): PlayState {
             val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
             val step = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
@@ -426,6 +426,8 @@ class PlaybackService : MediaSessionService() {
                 shuffle = app.player.state.value.shuffle,
                 queue = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId },
                 index = player.currentMediaItemIndex.coerceAtLeast(0),
+                // Tuned to a station (its songs, even while it is still coming in): reported as live radio.
+                fm = app.fm.tuned,
             )
         }
 

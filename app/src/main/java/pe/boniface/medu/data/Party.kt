@@ -61,7 +61,15 @@ data class DevicePlayback(
     val queueLength: Int?,
     /** When the server last heard about it (epoch s), when it says. */
     val updated: Double? = null,
+    /** The MĒDU FM station the device is tuned to (its [track] is the song on air), or null. */
+    val fm: TunedStation? = null,
 )
+
+/**
+ * A MĒDU FM station a device is tuned to, as playback reports (`MeduFm`) and the devices
+ * snapshot (`now_playing.fm`) carry it. [frequency] is as the server gave it ("98.3"; "" = none).
+ */
+data class TunedStation(val id: String, val name: String, val frequency: String = "")
 
 /**
  * The account's one player state (`last_state` in `GET /backend/v1/devices`): the active
@@ -214,9 +222,18 @@ internal data class PartyTrackBody(
     @SerialName("duration_seconds") val durationSeconds: Double? = null,
 )
 
+/** `now_playing.fm`: the station the device is tuned to (MĒDU Server; absent from older ones). */
+@Serializable
+internal data class PartyFmBody(
+    val id: String = "",
+    val name: String? = null,
+    val frequency: String? = null,
+)
+
 @Serializable
 internal data class PartyPlaybackBody(
     val track: PartyTrackBody? = null,
+    val fm: PartyFmBody? = null,
     val paused: Boolean = false,
     @SerialName("position_seconds") val positionSeconds: Double = 0.0,
     @SerialName("queue_length") val queueLength: Int? = null,
@@ -323,6 +340,7 @@ private fun deviceBodies(body: PartyDevicesBody, image: CoverUrl): List<Device> 
             positionMs = (p.positionSeconds * 1000).toLong(),
             queueLength = p.queueLength,
             updated = p.updated,
+            fm = p.fm?.takeIf { it.id.isNotEmpty() }?.let { TunedStation(it.id, it.name.orEmpty(), it.frequency.orEmpty()) },
         )
     }
     return body.devices.filter { it.deviceId.isNotEmpty() }.map { d ->
@@ -379,6 +397,8 @@ data class PlayState(
     /** Track ids in play order. */
     val queue: List<String>,
     val index: Int,
+    /** The MĒDU FM station this phone is tuned to (the report is for one of its songs), or null. */
+    val fm: TunedStation? = null,
 )
 
 /** Reports must stay under 64 KB for the server to record them. */
@@ -412,6 +432,12 @@ fun reportBody(trackId: String, positionMs: Long, paused: Boolean, state: PlaySt
                 JsonObject(mapOf("Id" to JsonPrimitive(state.queue[i]), "PlaylistItemId" to JsonPrimitive("q$i")))
             })
             m["PlaylistItemId"] = JsonPrimitive("q${state.index}")
+        }
+        // Tuned to a station: other devices show it as live radio rather than as an ordinary song.
+        state.fm?.let { s ->
+            m["MeduFm"] = JsonObject(
+                mapOf("Id" to JsonPrimitive(s.id), "Name" to JsonPrimitive(s.name), "Frequency" to JsonPrimitive(s.frequency)),
+            )
         }
     }
     return JsonObject(m)

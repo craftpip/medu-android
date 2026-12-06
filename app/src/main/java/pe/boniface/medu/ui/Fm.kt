@@ -108,6 +108,9 @@ fun FmScreen() {
     val stations by fm.stations.collectAsStateWithLifecycle()
     val note by fm.note.collectAsStateWithLifecycle()
     val ui by fm.ui.collectAsStateWithLifecycle()
+    // While this phone controls another device, the station that device is tuned to is the live one.
+    val remote by a.app.connect.remote.collectAsStateWithLifecycle()
+    val liveId = remote?.let { it.fm?.id } ?: ui.liveId
     LaunchedEffect(available) { if (available) fm.load() }
     // The page reloads when the first song on air ends, so it shows what is on now.
     LaunchedEffect(stations) {
@@ -130,7 +133,7 @@ fun FmScreen() {
             list.isEmpty() -> Message(RadioTower, note.ifEmpty { "No stations on air yet." })
             else -> LazyColumn(Modifier.testTag("fm-list"), contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = Space.xl), verticalArrangement = Arrangement.spacedBy(Space.m)) {
                 items(list, key = { it.id }) { s ->
-                    val live = ui.liveId == s.id
+                    val live = liveId == s.id
                     FmCard(s, live, live && ui.loading) { if (live) a.nowPlaying = true else fm.tune(s.id) }
                 }
             }

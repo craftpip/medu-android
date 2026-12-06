@@ -4,6 +4,7 @@ import pe.boniface.medu.data.Device
 import pe.boniface.medu.data.DevicePlayback
 import pe.boniface.medu.data.DeviceQueue
 import pe.boniface.medu.data.Track
+import pe.boniface.medu.data.TunedStation
 import pe.boniface.medu.data.extrapolate
 
 /** What another device is playing, while this phone follows it. */
@@ -22,6 +23,8 @@ data class RemoteState(
     val repeatMode: Int = 0,
     /** The device's queue, once fetched and while it still matches the playing track. */
     val queue: DeviceQueue? = null,
+    /** The MĒDU FM station the device is tuned to, or null: shown live, as this phone's own station is. */
+    val fm: TunedStation? = null,
 ) {
     /** The fetched queue, if its current entry is the track playing now. */
     val liveQueue: DeviceQueue?
@@ -141,6 +144,8 @@ fun remoteView(d: Device, listAt: Long, before: RemoteState?, pending: Pending?,
         shuffle = w?.shuffle?.value ?: d.shuffle ?: before?.takeIf { same }?.shuffle ?: false,
         repeatMode = w?.repeat?.value ?: d.repeatMode ?: before?.takeIf { same }?.repeatMode ?: 0,
         queue = before?.takeIf { same }?.queue,
+        // A blank push between a station's songs keeps it live.
+        fm = p?.fm ?: if (held != null) before?.fm else null,
     )
 }
 

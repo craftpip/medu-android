@@ -335,14 +335,18 @@ class PlayerConnection(private val context: Context, private val app: AppContain
     /** Always the previous track (for swipes), never a restart; at the first track, starts it over. */
     fun previousTrack() = if (remote != null) Unit.also { connect.previous() } else if (idle) Unit else if (app.fm.skipsStations()) app.fm.scan(false) else withController { if (hasPreviousMediaItem()) seekToPreviousMediaItem() else seekTo(0L) }
     fun seekTo(ms: Long) {
-        if (remote != null) return connect.seekTo(ms)
+        if (remote != null) return if (fmRefuses("seek")) Unit else connect.seekTo(ms)
         if (idle || fmRefuses("seek")) return
         withController { seekTo(ms) }
     }
 
-    /** While tuned to an FM station, seeking, skipping, shuffle, repeat and queue edits do nothing, and say why. */
+    /**
+     * While tuned to an FM station (this phone, or the device it controls), seeking, skipping,
+     * shuffle, repeat and queue edits do nothing, and say why.
+     */
     private fun fmRefuses(what: String): Boolean {
-        if (remote != null || !app.fm.isLive) return false
+        val r = remote
+        if (if (r != null) r.fm == null else !app.fm.isLive) return false
         app.message(
             when (what) {
                 "seek" -> "FM is live: it can't be rewound or skipped ahead"
@@ -354,6 +358,7 @@ class PlayerConnection(private val context: Context, private val app: AppContain
     }
     fun jumpTo(index: Int) {
         remote?.let { r ->
+            if (fmRefuses("skip")) return
             // Another device: play its recorded queue from that entry (queue_jump, or the window's ids).
             val q = r.liveQueue ?: return
             return connect.jump(q, index)
@@ -371,8 +376,8 @@ class PlayerConnection(private val context: Context, private val app: AppContain
 
     /** Shuffle reorders the upcoming tracks themselves, so the queue shows the real play order. */
     fun toggleShuffle() {
-        remote?.let { r -> return connect.setShuffle(!r.shuffle) }
         if (fmRefuses("shuffle")) return
+        remote?.let { r -> return connect.setShuffle(!r.shuffle) }
         withController { toggleShuffleLocal() }
     }
 
@@ -403,15 +408,15 @@ class PlayerConnection(private val context: Context, private val app: AppContain
     }
 
     /** Repeat on the followed device (from the media session). */
-    fun setRemoteRepeat(mode: Int) = connect.setRepeat(mode)
+    fun setRemoteRepeat(mode: Int) = if (fmRefuses("repeat")) Unit else connect.setRepeat(mode)
 
     /** The queue view opened: while following, the device's queue is fetched again if the copy here is old. */
     fun queueOpened() = connect.queueOpened()
 
     /** Off → one → all → off, as on the desktop app. */
     fun cycleRepeat() {
-        remote?.let { r -> return connect.setRepeat(nextRepeat(r.repeatMode)) }
         if (fmRefuses("repeat")) return
+        remote?.let { r -> return connect.setRepeat(nextRepeat(r.repeatMode)) }
         withController { repeatMode = nextRepeat(repeatMode) }
     }
 

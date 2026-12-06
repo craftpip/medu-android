@@ -53,7 +53,12 @@ class RemoteDevicePlayer(private val connection: PlayerConnection) : SimpleBaseP
             Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS,
             Player.COMMAND_ADJUST_DEVICE_VOLUME,
             Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS,
-        ).build()
+        ).build().let { all ->
+            // Tuned to an FM station: live, as this phone's own station is; no seeking, shuffle or repeat.
+            if (r?.fm == null) all else all.buildUpon().removeAll(
+                Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, Player.COMMAND_SET_SHUFFLE_MODE, Player.COMMAND_SET_REPEAT_MODE,
+            ).build()
+        }
         val b = State.Builder()
             .setAvailableCommands(commands)
             .setDeviceInfo(DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setMaxVolume(100).build())
@@ -78,7 +83,7 @@ class RemoteDevicePlayer(private val connection: PlayerConnection) : SimpleBaseP
         val data = MediaItemData.Builder(t.id)
             .setMediaItem(item)
             .setDurationUs(if (t.durationMs > 0) t.durationMs * 1000 else androidx.media3.common.C.TIME_UNSET)
-            .setIsSeekable(true)
+            .setIsSeekable(r.fm == null)
             .build()
         return b
             .setPlaylist(ImmutableList.of(data))
