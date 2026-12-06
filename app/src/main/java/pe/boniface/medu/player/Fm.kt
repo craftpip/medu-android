@@ -212,9 +212,11 @@ class Fm(private val app: AppContainer) {
 
     /** Tune in to station [id]: play what is on air now, from where it has got to. */
     fun tune(id: String) {
-        if (app.connect.target.value != null) {
-            app.message("FM plays on this phone: switch playback here first")
-            return failedTo(id)
+        // Tuning in on the phone plays it here: stop controlling the other device, and pause it.
+        app.connect.target.value?.let { there ->
+            app.player.pinTo(null)
+            if (there.playing != null) app.player.command(there, pe.boniface.medu.data.PartyAction.PAUSE)
+            app.message("Playing on this phone")
         }
         val b = app.backend.value
         if (b == null || !online) {

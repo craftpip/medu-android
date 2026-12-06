@@ -1,5 +1,6 @@
 package pe.boniface.medu.ui
 
+import pe.boniface.medu.ui.design.Gutter
 import pe.boniface.medu.ui.design.SubHeader
 import pe.boniface.medu.ui.design.ListRow
 import androidx.compose.material.icons.rounded.Check
@@ -464,7 +465,7 @@ fun MiniPlayerContent(state: PlayerUi, positionMs: Long, actions: MiniActions, b
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = Space.s, vertical = Space.xs + Space.xxs)
+            .padding(horizontal = Gutter, vertical = Space.xs + Space.xxs)
             .clip(RoundedCornerShape(Radius.m))
             .then(if (backdrop != null) Modifier.background(backdrop) else Modifier.background(C.p.raised))
             // Tap opens the player; long-press opens the track menu, like a track row.

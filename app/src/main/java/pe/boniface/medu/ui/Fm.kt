@@ -12,6 +12,11 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -131,57 +136,68 @@ fun FmScreen() {
             !available -> Message(RadioTower, "This server has no FM stations. They come with an up-to-date MĒDU Server.")
             list == null -> Spinner()
             list.isEmpty() -> Message(RadioTower, note.ifEmpty { "No stations on air yet." })
-            else -> LazyColumn(Modifier.testTag("fm-list"), contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = Space.xl), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+            else -> LazyVerticalGrid(
+                GridCells.Adaptive(156.dp), Modifier.testTag("fm-list"),
+                contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = Space.xl),
+                horizontalArrangement = Arrangement.spacedBy(Space.m), verticalArrangement = Arrangement.spacedBy(Space.m),
+            ) {
                 items(list, key = { it.id }) { s ->
                     val live = liveId == s.id
-                    FmCard(s, live, live && ui.loading) { if (live) a.nowPlaying = true else fm.tune(s.id) }
+                    FmTile(s, live, live && ui.loading, live && a.app.player.local.isPlaying) { if (live) a.nowPlaying = true else fm.tune(s.id) }
                 }
             }
         }
     }
 }
 
-/** A station: its frequency on a block of its colours, its name and what's on air, LIVE when tuned to it. */
+/**
+ * A station as on the desktop's FM page: the song on air's artwork filling a square, washed in its
+ * own colour, the frequency large at the top and the name and what's on air at the bottom; the live
+ * one ringed in the accent with LIVE and moving bars.
+ */
 @Composable
-private fun FmCard(s: FmStation, live: Boolean, loading: Boolean, onClick: () -> Unit) {
-    val (tint, deep) = stationColors(s.id)
+private fun FmTile(s: FmStation, live: Boolean, loading: Boolean, playing: Boolean, onClick: () -> Unit) {
     val now = s.onAir.firstOrNull()?.track
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.l))
-            .background(if (live) C.p.accent.copy(alpha = 0.14f) else C.p.raised)
-            .clickable(onClick = onClick).padding(Space.m).testTag("fm-${s.id}"),
-        verticalAlignment = Alignment.CenterVertically,
+    val art = now?.imageUrl
+    val wash = artworkColor(art, dark = true) ?: Color(stationColors(s.id).second)
+    val shape = RoundedCornerShape(Radius.l)
+    Box(
+        Modifier.fillMaxWidth().aspectRatio(1f).clip(shape)
+            .then(if (live) Modifier.border(2.dp, C.p.accent, shape) else Modifier)
+            .background(wash).clickable(onClick = onClick).testTag("fm-${s.id}"),
     ) {
-        Box(
-            Modifier.size(64.dp).clip(RoundedCornerShape(Radius.m)).background(Brush.linearGradient(listOf(Color(tint), Color(deep)))),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (s.frequency.isNotBlank()) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(s.frequency, color = Color.White, style = Typo.titleMedium, maxLines = 1)
-                Text("MHz", color = Color.White.copy(alpha = 0.75f), style = Typo.labelSmall)
-            } else Icon(RadioTower, null, tint = Color.White, modifier = Modifier.size(26.dp))
+        if (art != null) Cover(art, Modifier.fillMaxSize(), RoundedCornerShape(0.dp), placeholder = RadioTower, background = wash)
+        else Icon(RadioTower, null, tint = Color.White.copy(alpha = 0.5f), modifier = Modifier.size(48.dp).align(Alignment.Center))
+        // The colour wash: light over the picture at the top, deep under the words at the bottom.
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to wash.copy(alpha = 0.55f), 0.45f to wash.copy(alpha = 0.35f), 1f to wash.copy(alpha = 0.92f))))
+        Row(Modifier.align(Alignment.TopStart).padding(Space.m), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                s.frequency.ifBlank { "FM" }, color = Color.White, style = Typo.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (live) {
+                Spacer(Modifier.width(Space.s))
+                LiveBadge()
+            }
         }
-        Spacer(Modifier.width(Space.m))
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(Space.m)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    s.name, color = if (live) C.p.accentInk else C.p.text, style = Typo.titleSmall, fontWeight = FontWeight.Bold,
+                    s.name, color = Color.White, style = Typo.titleSmall, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 )
-                if (live) {
+                if (live && !loading) {
                     Spacer(Modifier.width(Space.s))
-                    LiveBadge()
+                    PlayingBars(playing, Color.White)
                 }
             }
             if (now != null) Text(
-                if (loading) "Tuning in…" else "On air: ${now.title}" + if (now.artist.isNotBlank()) " · ${now.artist}" else "",
-                color = C.p.textDim, style = Typo.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                if (loading) "Tuning in…" else now.title,
+                color = Color.White.copy(alpha = 0.85f), style = Typo.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            if (s.description.isNotBlank()) Text(s.description, color = C.p.textFaint, style = Typo.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        if (now?.imageUrl != null) {
-            Spacer(Modifier.width(Space.m))
-            Cover(now.imageUrl, Modifier.size(Leading.art), RoundedCornerShape(Radius.s), background = C.p.menu)
+            if (now != null && !loading && now.artist.isNotBlank()) Text(
+                now.artist, color = Color.White.copy(alpha = 0.65f), style = Typo.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
