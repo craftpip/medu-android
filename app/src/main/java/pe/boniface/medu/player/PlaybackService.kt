@@ -68,6 +68,7 @@ class PlaybackService : MediaSessionService() {
      * under a selection that changed since, and a switch saves it here before loading the new one.
      */
     private var queueLibrary: String? = null
+    private var static: StaticPlayer? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -91,8 +92,13 @@ class PlaybackService : MediaSessionService() {
         val load = DefaultLoadControl.Builder()
             .setBufferDurationsMs(30_000, 180_000, 1_500, 3_000)
             .build()
+        // A plain constant-bitrate MP3 has no index: without these ExoPlayer can't seek in it, and
+        // tuning in to a station hours into one long file would read everything before that point.
+        val extractors = androidx.media3.extractor.DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setConstantBitrateSeekingAlwaysEnabled(true)
         val player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(cached))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(cached, extractors))
             .setLoadControl(load)
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
@@ -107,6 +113,13 @@ class PlaybackService : MediaSessionService() {
         app.localPlayer = player
         app.preferredOutput.value?.let(player::setPreferredAudioDevice)
         reporter = Reporter(player).also(player::addListener)
+        player.addListener(app.places.watch(player))
+        // MĒDU FM: the station's clock, the dial and the static between stations.
+        val noise = StaticPlayer(log = pe.boniface.medu.BuildConfig.DEBUG)
+        static = noise
+        app.fm.attach(player, noise)
+        main.launch { app.preferredOutput.collect { noise.setDevice(it) } }
+        main.launch { app.fm.music.collect { reporter?.applyGain() } }
         player.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!playWhenReady) pausedLocally()
@@ -175,7 +188,10 @@ class PlaybackService : MediaSessionService() {
             this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaSession.Builder(this, player)
+        val fmPlayer = SessionPlayer(player, app)
+        // Going live or off changes which buttons work (Next scans, the seek bar is gone).
+        main.launch { app.fm.ui.map { it.live }.distinctUntilChanged().collect { fmPlayer.commandsChanged() } }
+        session = MediaSession.Builder(this, fmPlayer)
             .setSessionActivity(open)
             // Wide covers (e.g. video thumbnails) show as their centre square everywhere.
             .setBitmapLoader(CacheBitmapLoader(SquareBitmapLoader(DataSourceBitmapLoader(this))))
@@ -214,6 +230,7 @@ class PlaybackService : MediaSessionService() {
                 if (lib == queueLibrary) return@collect
                 saving?.cancel()
                 save(player)
+                app.fm.stop()
                 app.player.stopRadio()
                 // Stopped, and reported so (the transition to nothing reports the track stopped).
                 player.pause()
@@ -232,7 +249,9 @@ class PlaybackService : MediaSessionService() {
             // Also while the account's last state is shown (nothing plays anywhere): the notification
             // shows it and its Play continues it here, not this phone's stale local queue.
             combine(app.connect.target, app.connect.idle) { t, i -> t != null || i != null }.distinctUntilChanged().collect { remote ->
-                val want = if (remote) stand else player
+                // FM plays on this phone only: the music moving to another device leaves the station.
+                if (remote && app.connect.target.value != null) app.fm.stop()
+                val want = if (remote) stand else fmPlayer
                 if (session?.player !== want) session?.player = want
             }
         }
@@ -347,10 +366,14 @@ class PlaybackService : MediaSessionService() {
         volumeReceiver?.let { runCatching { unregisterReceiver(it) } }
         volumeReceiver = null
         session?.run {
+            app.places.keep(exo)
             save(exo)
+            app.fm.detach(exo)
             exo.release()
             release()
         }
+        static?.close()
+        static = null
         session = null
         io.cancel()
         main.cancel()
@@ -450,9 +473,11 @@ class PlaybackService : MediaSessionService() {
             saveSoon(player)
         }
 
-        private fun applyGain() {
+        /** The loudness level, times how far FM turns the music up under its static. */
+        fun applyGain() {
             val gain = current?.gainDb
-            player.volume = if (app.store.settings.value.normalize && gain != null) 10f.pow(gain / 20f).coerceIn(0.05f, 1f) else 1f
+            val level = if (app.store.settings.value.normalize && gain != null) 10f.pow(gain / 20f).coerceIn(0.05f, 1f) else 1f
+            player.volume = level * app.fm.music.value
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -468,6 +493,7 @@ class PlaybackService : MediaSessionService() {
                     while (isActive) {
                         delay(10_000)
                         lastPos = player.currentPosition
+                        app.places.keep(player)
                         val b = app.backend.value
                         val id = current?.id
                         val state = playState()
@@ -519,6 +545,87 @@ class PlaybackService : MediaSessionService() {
         ).also { shared = it }
 
     }
+}
+
+/**
+ * The player the media session (the notification, the lock screen, Bluetooth and headset buttons,
+ * and the app's own controller) drives. While an FM station is live, Next and Previous scan the
+ * dial, there is no seeking, shuffle or repeat, and Play goes back to what is on air. Long tracks
+ * keep their place when the queue is replaced.
+ */
+@UnstableApi
+private class SessionPlayer(private val exo: ExoPlayer, private val app: pe.boniface.medu.app.AppContainer) : androidx.media3.common.ForwardingPlayer(exo) {
+    private val listeners = java.util.concurrent.CopyOnWriteArraySet<Player.Listener>()
+
+    init {
+        exo.addListener(object : Player.Listener {
+            // The player's own change of commands reaches controllers unaltered: correct it straight after.
+            override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
+                if (app.fm.isLive) android.os.Handler(android.os.Looper.getMainLooper()).post { commandsChanged() }
+            }
+        })
+    }
+
+    override fun addListener(listener: Player.Listener) {
+        super.addListener(listener)
+        listeners += listener
+    }
+
+    override fun removeListener(listener: Player.Listener) {
+        super.removeListener(listener)
+        listeners -= listener
+    }
+
+    override fun getAvailableCommands(): Player.Commands {
+        val commands = super.getAvailableCommands()
+        if (!app.fm.isLive) return commands
+        return commands.buildUpon()
+            .addAll(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+            .removeAll(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, Player.COMMAND_SEEK_BACK, Player.COMMAND_SEEK_FORWARD, Player.COMMAND_SET_REPEAT_MODE, Player.COMMAND_SET_SHUFFLE_MODE)
+            .build()
+    }
+
+    override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
+
+    /** FM went live or off: controllers learn which buttons work now. */
+    fun commandsChanged() {
+        val commands = availableCommands
+        val events = Player.Events(androidx.media3.common.FlagSet.Builder().add(Player.EVENT_AVAILABLE_COMMANDS_CHANGED).build())
+        for (l in listeners) {
+            l.onAvailableCommandsChanged(commands)
+            l.onEvents(this, events)
+        }
+    }
+
+    override fun seekToNext() = if (app.fm.skipsStations()) app.fm.scan(true) else super.seekToNext()
+    override fun seekToNextMediaItem() = if (app.fm.skipsStations()) app.fm.scan(true) else super.seekToNextMediaItem()
+    override fun seekToPrevious() = if (app.fm.skipsStations()) app.fm.scan(false) else super.seekToPrevious()
+    override fun seekToPreviousMediaItem() = if (app.fm.skipsStations()) app.fm.scan(false) else super.seekToPreviousMediaItem()
+    override fun seekTo(positionMs: Long) { if (!app.fm.isLive) super.seekTo(positionMs) }
+    override fun seekTo(mediaItemIndex: Int, positionMs: Long) { if (!app.fm.isLive) super.seekTo(mediaItemIndex, positionMs) }
+    override fun seekBack() { if (!app.fm.isLive) super.seekBack() }
+    override fun seekForward() { if (!app.fm.isLive) super.seekForward() }
+    override fun setRepeatMode(repeatMode: Int) { if (!app.fm.isLive) super.setRepeatMode(repeatMode) }
+    override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) { if (!app.fm.isLive) super.setShuffleModeEnabled(shuffleModeEnabled) }
+
+    override fun play() {
+        // A station paused for a while: back to what is on air now.
+        if (app.fm.resumes()) return
+        super.play()
+    }
+
+    override fun pause() {
+        app.fm.quiet()
+        super.pause()
+    }
+
+    override fun setPlayWhenReady(playWhenReady: Boolean) = if (playWhenReady) play() else pause()
+
+    override fun setMediaItems(mediaItems: MutableList<MediaItem>) { app.places.keep(exo); super.setMediaItems(mediaItems) }
+    override fun setMediaItems(mediaItems: MutableList<MediaItem>, resetPosition: Boolean) { app.places.keep(exo); super.setMediaItems(mediaItems, resetPosition) }
+    override fun setMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long) { app.places.keep(exo); super.setMediaItems(mediaItems, startIndex, startPositionMs) }
+    override fun clearMediaItems() { app.places.keep(exo); super.clearMediaItems() }
+    override fun stop() { app.places.keep(exo); super.stop() }
 }
 
 /** Reads file:// URIs (downloads) directly and everything else through the streaming cache. */

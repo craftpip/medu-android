@@ -124,6 +124,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         container.player.connect()
         container.player.setForeground(true)
+        container.fm.setForeground(true)
         // Opening the app: the socket may have died while the phone slept; reconnect it now.
         container.remoteLink?.poke("app opened", restartOpening = true)
         // While visible the service may enter the foreground; it then stays there after the screen locks.
@@ -155,6 +156,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         container.player.setForeground(false)
+        container.fm.setForeground(false)
         container.uiSeenAt.value = android.os.SystemClock.elapsedRealtime()
         super.onStop()
     }
@@ -173,6 +175,7 @@ sealed interface Route {
     data object Favorites : Route
     data object History : Route
     data object Radio : Route
+    data object Fm : Route
     data object Downloads : Route
     data object Settings : Route
     data class Album(val id: String) : Route
@@ -714,6 +717,7 @@ private fun Page(route: Route) {
         Route.Favorites -> FavoritesScreen()
         Route.History -> HistoryScreen()
         Route.Radio -> RadioScreen()
+        Route.Fm -> FmScreen()
         Route.Settings -> SettingsScreen()
         is Route.Album -> CollectionScreen(route.id, playlist = false)
         is Route.Playlist -> CollectionScreen(route.id, playlist = true)

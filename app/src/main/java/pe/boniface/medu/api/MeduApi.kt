@@ -13,6 +13,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Request
 import pe.boniface.medu.data.ApiException
+import pe.boniface.medu.data.FmListWire
+import pe.boniface.medu.data.FmStation
+import pe.boniface.medu.data.FmWire
 import pe.boniface.medu.data.MeduFeatures
 import pe.boniface.medu.data.Net
 import pe.boniface.medu.data.Picks
@@ -47,6 +50,12 @@ interface MeduApi : MeduFeatures {
     suspend fun claimPlaylist(playlistId: String, libraryId: String)
     /** Which library each of [ids] is in (item id -> library id), up to 1000 per request. */
     suspend fun trackLibraries(ids: List<String>): Map<String, String>
+    /** The server has MĒDU FM stations (its `fm` capability). */
+    suspend fun fm(): Boolean
+    /** Every FM station this listener can hear, with what's on air now and next. */
+    suspend fun fmStations(): List<FmStation>
+    /** One station on air, with the next few songs and their start times. */
+    suspend fun fmStation(id: String): FmStation
 }
 
 /** `{"libraries": {id: library_id}}`, from `playlists/libraries` and `tracks/libraries`. */
@@ -171,6 +180,16 @@ class MeduClient(private val req: Requests, private val map: Mappers = Mappers(r
         }
         return out
     }
+
+    override suspend fun fm(): Boolean = req.session.isMedu && runCatching {
+        Net.json.parseToJsonElement(req.backend("GET", "capabilities")).jsonObject["fm"]?.jsonPrimitive?.content == "true"
+    }.getOrDefault(false)
+
+    override suspend fun fmStations(): List<FmStation> =
+        Net.json.decodeFromString<FmListWire>(req.backend("GET", "fm")).stations.map { it.toStation(map::track) }
+
+    override suspend fun fmStation(id: String): FmStation =
+        Net.json.decodeFromString<FmWire>(req.backend("GET", "fm/$id")).toStation(map::track)
 
     override suspend fun feedback(id: String, rating: Rating) {
         req.backend("POST", "feedback", body = JsonObject(mapOf("item_id" to JsonPrimitive(id), "rating" to JsonPrimitive(rating.wire))))

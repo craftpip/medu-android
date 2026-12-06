@@ -197,6 +197,22 @@ class Store(context: Context) {
         prefs.edit().putString("radios", Net.json.encodeToString(radiosSerializer, _radios.value)).apply()
     }
 
+    private val placesSerializer = ListSerializer(Place.serializer())
+    private var places: List<Place> = prefs.getString("places", null)
+        ?.let { runCatching { Net.json.decodeFromString(placesSerializer, it) }.getOrNull() } ?: emptyList()
+
+    /** Where long tracks were left ([notePlace]), most recent last. */
+    @Synchronized
+    fun places(): List<Place> = places
+
+    @Synchronized
+    fun updatePlaces(change: (List<Place>) -> List<Place>) {
+        val next = change(places)
+        if (next == places) return
+        places = next
+        prefs.edit().putString("places", Net.json.encodeToString(placesSerializer, next)).apply()
+    }
+
     private val searchesSerializer = MapSerializer(String.serializer(), ListSerializer(String.serializer()))
 
     /**

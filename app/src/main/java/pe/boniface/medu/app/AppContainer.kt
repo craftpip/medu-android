@@ -92,6 +92,10 @@ class AppContainer(
 
     val player: PlayerConnection
     val downloads: Downloads
+    /** MĒDU FM: the station this phone is tuned to, and the dial. */
+    val fm: pe.boniface.medu.player.Fm
+    /** Where long tracks were left. */
+    val places = pe.boniface.medu.player.PlaceKeeper(this)
 
     /**
      * This phone's own ExoPlayer, while [pe.boniface.medu.player.PlaybackService] runs (main thread
@@ -154,6 +158,7 @@ class AppContainer(
             log = { android.util.Log.d("MEDU", it) },
         )
         player = PlayerConnection(context, this)
+        fm = pe.boniface.medu.player.Fm(this)
         downloads = Downloads(context) { _backend.value }.also {
             it.onMessage = ::message
             it.onBusy = { DownloadService.start(context) }

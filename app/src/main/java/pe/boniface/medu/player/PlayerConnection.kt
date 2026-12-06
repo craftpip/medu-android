@@ -192,6 +192,8 @@ class PlayerConnection(private val context: Context, private val app: AppContain
         val wanted = all.getOrNull(startIndex)
         val tracks = available(all)
         if (tracks.isEmpty()) return
+        // Playing anything else leaves an FM station.
+        app.fm.stop()
         val start = tracks.indexOfFirst { it === wanted }.takeIf { it >= 0 } ?: 0
         val list = if (shuffle) {
             val first = if (startIndex > 0) tracks[start] else tracks.random()
@@ -219,6 +221,7 @@ class PlayerConnection(private val context: Context, private val app: AppContain
             val (ids, _) = playWindow(listOf(current.id) + upcomingAfter(current.id, tracks).map { it.id }, 0)
             return connect.play(PartyAction.PLAY, ids, 0, position())
         }
+        app.fm.stop()
         stopRadio()
         original = null
         withController {
@@ -239,6 +242,7 @@ class PlayerConnection(private val context: Context, private val app: AppContain
 
     private fun playNextLocal(all: List<Track>) = withController {
         val tracks = available(all).ifEmpty { return@withController }
+        app.fm.stop()
         if (mediaItemCount == 0) return@withController play(tracks)
         addMediaItems(currentMediaItemIndex + 1, items(tracks))
         original = original?.let { o -> o + tracks }
@@ -251,12 +255,13 @@ class PlayerConnection(private val context: Context, private val app: AppContain
 
     private fun addToQueueLocal(all: List<Track>) = withController {
         val tracks = available(all).ifEmpty { return@withController }
+        app.fm.stop()
         if (mediaItemCount == 0) return@withController play(tracks)
         addMediaItems(items(tracks))
         original = original?.let { o -> o + tracks }
     }
 
-    fun removeAt(index: Int) = if (remoteOnly()) Unit else withController {
+    fun removeAt(index: Int) = if (remoteOnly() || fmRefuses("order")) Unit else withController {
         if (index in 0 until mediaItemCount) {
             val t = trackOf(getMediaItemAt(index))
             removeMediaItem(index)
@@ -264,11 +269,11 @@ class PlayerConnection(private val context: Context, private val app: AppContain
         }
     }
 
-    fun move(from: Int, to: Int) = if (remoteOnly()) Unit else withController {
+    fun move(from: Int, to: Int) = if (remoteOnly() || fmRefuses("order")) Unit else withController {
         if (from in 0 until mediaItemCount && to in 0 until mediaItemCount) moveMediaItem(from, to)
     }
 
-    fun clearUpcoming() = if (remoteOnly()) Unit else withController {
+    fun clearUpcoming() = if (remoteOnly() || fmRefuses("order")) Unit else withController {
         val next = currentMediaItemIndex + 1
         if (next < mediaItemCount) removeMediaItems(next, mediaItemCount)
         original = null
@@ -278,6 +283,7 @@ class PlayerConnection(private val context: Context, private val app: AppContain
 
     fun stop() {
         connect.stop()
+        app.fm.stop()
         stopLocal()
     }
 
@@ -320,18 +326,31 @@ class PlayerConnection(private val context: Context, private val app: AppContain
         }
     }
 
-    /** The next track; at the end of the queue says so, as the desktop app does. */
-    fun next() = if (remote != null) Unit.also { connect.next() } else if (idle) Unit else withController {
+    /** The next track; at the end of the queue says so, as the desktop app does. While FM is live, the next station up the dial. */
+    fun next() = if (remote != null) Unit.also { connect.next() } else if (idle) Unit else if (app.fm.skipsStations()) app.fm.scan(true) else withController {
         if (hasNextMediaItem()) seekToNext() else app.message("End of the queue")
     }
-    /** Restarts the track after three seconds, otherwise goes back one. */
-    fun previous() = if (remote != null) Unit.also { connect.previous() } else if (idle) Unit else withController { seekToPrevious() }
+    /** Restarts the track after three seconds, otherwise goes back one. While FM is live, the next station down the dial. */
+    fun previous() = if (remote != null) Unit.also { connect.previous() } else if (idle) Unit else if (app.fm.skipsStations()) app.fm.scan(false) else withController { seekToPrevious() }
     /** Always the previous track (for swipes), never a restart; at the first track, starts it over. */
-    fun previousTrack() = if (remote != null) Unit.also { connect.previous() } else if (idle) Unit else withController { if (hasPreviousMediaItem()) seekToPreviousMediaItem() else seekTo(0L) }
+    fun previousTrack() = if (remote != null) Unit.also { connect.previous() } else if (idle) Unit else if (app.fm.skipsStations()) app.fm.scan(false) else withController { if (hasPreviousMediaItem()) seekToPreviousMediaItem() else seekTo(0L) }
     fun seekTo(ms: Long) {
         if (remote != null) return connect.seekTo(ms)
-        if (idle) return
+        if (idle || fmRefuses("seek")) return
         withController { seekTo(ms) }
+    }
+
+    /** While tuned to an FM station, seeking, skipping, shuffle, repeat and queue edits do nothing, and say why. */
+    private fun fmRefuses(what: String): Boolean {
+        if (remote != null || !app.fm.isLive) return false
+        app.message(
+            when (what) {
+                "seek" -> "FM is live: it can't be rewound or skipped ahead"
+                "skip" -> "FM is live: songs can't be skipped"
+                else -> "FM is live: it plays in the station's order"
+            }
+        )
+        return true
     }
     fun jumpTo(index: Int) {
         remote?.let { r ->
@@ -339,7 +358,7 @@ class PlayerConnection(private val context: Context, private val app: AppContain
             val q = r.liveQueue ?: return
             return connect.jump(q, index)
         }
-        if (idle) return
+        if (idle || fmRefuses("skip")) return
         jumpToLocal(index)
     }
 
@@ -353,6 +372,7 @@ class PlayerConnection(private val context: Context, private val app: AppContain
     /** Shuffle reorders the upcoming tracks themselves, so the queue shows the real play order. */
     fun toggleShuffle() {
         remote?.let { r -> return connect.setShuffle(!r.shuffle) }
+        if (fmRefuses("shuffle")) return
         withController { toggleShuffleLocal() }
     }
 
@@ -391,6 +411,7 @@ class PlayerConnection(private val context: Context, private val app: AppContain
     /** Off → one → all → off, as on the desktop app. */
     fun cycleRepeat() {
         remote?.let { r -> return connect.setRepeat(nextRepeat(r.repeatMode)) }
+        if (fmRefuses("repeat")) return
         withController { repeatMode = nextRepeat(repeatMode) }
     }
 

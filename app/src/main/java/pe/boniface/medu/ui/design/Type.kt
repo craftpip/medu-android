@@ -38,3 +38,6 @@ fun meduTypography(): Typography = Typography(
 /** Short for `MaterialTheme.typography`: `style = Typo.bodyLarge`. */
 val Typo: Typography
     @Composable @ReadOnlyComposable get() = MaterialTheme.typography
+
+/** The FM meter's scale numbers (88, 92 … 108): small, under the ticks. */
+val DialNumbers = TextStyle(fontSize = 9.sp, lineHeight = 11.sp, fontWeight = FontWeight.SemiBold)

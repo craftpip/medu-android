@@ -80,6 +80,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -341,6 +342,7 @@ private fun EmptyShelf(text: String) {
 fun LibraryScreen() {
     val a = LocalActions.current
     val medu by a.app.medu.collectAsStateWithLifecycle()
+    val fm by a.app.fm.available.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         TopBar("Library", null) {
             IconButton(onClick = { a.nav.go(Route.Settings) }) { Icon(Icons.Rounded.Settings, "Settings", tint = C.p.textDim) }
@@ -353,6 +355,7 @@ fun LibraryScreen() {
             item { LibraryLink(Icons.Rounded.Person, "Artists") { a.nav.go(Route.Artists) } }
             item { LibraryLink(Icons.Rounded.MusicNote, "Tracks") { a.nav.go(Route.Tracks) } }
             if (medu) item { LibraryLink(Icons.Rounded.Radio, "Radio") { a.nav.go(Route.Radio) } }
+            if (medu && fm) item { LibraryLink(ImageVector.vectorResource(pe.boniface.medu.R.drawable.lucide_radio_tower), "FM") { a.nav.go(Route.Fm) } }
             item { SectionHeader("Yours") }
             item { LibraryLink(Icons.Rounded.Favorite, "Favorites") { a.nav.go(Route.Favorites) } }
             item { LibraryLink(Icons.Rounded.History, "History") { a.nav.go(Route.History) } }
