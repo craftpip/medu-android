@@ -72,6 +72,24 @@ class FmTest {
     }
 
     @Test
+    fun aPlanReadAgainSaysWhetherWhatPlaysHereIsStillOnAir() {
+        val onAir = listOf(song("a", 10_000, 200.0), song("b", 210_000, 180.0))
+        // Still on air: where it is in the plan.
+        assertEquals(0, planIndex(onAir, 70_000, "a", 10_000))
+        assertEquals(1, planIndex(onAir, 220_000, "b", 210_000))
+        // Just over (heard a little late, it is let finish), then no longer on air.
+        assertEquals(0, planIndex(onAir, 215_000, "a", 10_000))
+        assertNull(planIndex(onAir, 220_000, "a", 10_000))
+        // The studio took it off, or moved it: not what this phone holds.
+        assertNull(planIndex(onAir, 70_000, "x", 10_000))
+        assertNull(planIndex(onAir, 70_000, "a", 12_000))
+        // Cut short in the studio and over.
+        val skipped = listOf(cut("a", 10_000, 64.0, 200.0), song("ad", 74_000, 20.0))
+        assertEquals(0, planIndex(skipped, 70_000, "a", 10_000))
+        assertNull(planIndex(skipped, 83_000, "a", 10_000))
+    }
+
+    @Test
     fun hoursIntoALongSong() {
         val mix = listOf(song("mix", 0, 6 * 3600.0))
         assertEquals(0 to 4.5 * 3600, tunePlan(mix, (4.5 * 3600 * 1000).toLong()))

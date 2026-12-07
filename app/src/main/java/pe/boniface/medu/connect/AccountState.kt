@@ -24,7 +24,7 @@ fun accountLastState(list: DeviceList?): LastState? {
     return LastState(
         deviceId = d.id, deviceName = d.name, track = p.track, positionMs = p.positionMs,
         paused = p.paused, queueLength = p.queueLength, shuffle = d.shuffle == true,
-        repeatMode = d.repeatMode ?: 0, updated = at.takeIf { it > 0 },
+        repeatMode = d.repeatMode ?: 0, updated = at.takeIf { it > 0 }, fm = p.fm,
     )
 }
 

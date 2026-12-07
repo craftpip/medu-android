@@ -340,7 +340,8 @@ fun MiniPlayer(state: PlayerUi, onOpen: () -> Unit) {
     TintedMiniPlayer(
         state, position(state),
         MiniActions(
-            open = onOpen, menu = { a.trackMenu = TrackMenu(t) }, toggle = a.player::toggle, next = a.player::next,
+            // A station is not a song: no song menu for what is on air.
+            open = onOpen, menu = { if (!fm.live && !fm.meter) a.trackMenu = TrackMenu(t) }, toggle = a.player::toggle, next = a.player::next,
             previousTrack = a.player::previousTrack, devices = { a.devices = DevicePick() },
         ),
         // The dial tunes this phone: not while another device is shown.
@@ -359,7 +360,8 @@ fun shownFm(state: PlayerUi): FmUi {
     val r = state.remote
     return when {
         r != null -> r.fm?.let(::stationUi) ?: FmUi()
-        state.resume != null -> FmUi()
+        // The account's last state was a station: shown as the station, and Play tunes in to it.
+        state.resume != null -> state.resume.fm?.let(::stationUi) ?: FmUi()
         else -> local
     }
 }
@@ -496,7 +498,8 @@ fun MiniPlayerContent(state: PlayerUi, positionMs: Long, actions: MiniActions, b
                             if (artist.isNotBlank()) MiniArtist(artist, if (cur) Modifier.testTag("mini-artist") else Modifier)
                             if (line != null) PlayingOn(
                                 line.first,
-                                if (cur) Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = actions.devices).testTag("mini-device") else Modifier,
+                                // Not a button of its own: a tap here opens the player, like the rest of the card.
+                                if (cur) Modifier.testTag("mini-device") else Modifier,
                                 label = !line.second,
                             )
                         }
@@ -514,23 +517,19 @@ fun MiniPlayerContent(state: PlayerUi, positionMs: Long, actions: MiniActions, b
         // player taller. Its line sits [MiniBarTop] down; the room above it is the body's margin.
         Box(Modifier.fillMaxWidth().height(MiniStrip).testTag("mini-strip")) {
             if (fm.live || fm.meter) {
-                // The glowing live bar with "98.3 · LIVE" at its end, or the meter in its place: its line where the bar's is.
+                // The glowing live bar with "98.3 · LIVE" at its end. The meter and its needle are
+                // the full player's: here, between stations, the bar is just empty.
                 val mhz = animatedMhz(fm.mhz)
-                LiveOrMeter(
-                    fm, dial, lineY = MiniBarTop + 1.dp, height = MiniStrip, dialActions, Modifier.padding(horizontal = Space.s),
-                    accent = C.p.accent, compact = true,
-                ) {
-                    Row(Modifier.fillMaxWidth().padding(top = MiniBarTop).height(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (fm.live) LiveBar(fm.loading, state.isPlaying, Color.White.copy(alpha = 0.9f), C.p.accent, C.p.track, 2.dp, Modifier.weight(1f))
-                        else Spacer(Modifier.weight(1f))
-                        if (fm.live) {
-                            Spacer(Modifier.width(Space.s))
-                            // Centred on the bar's line, in the strip's own room: it adds no height.
-                            Text(
-                                liveLabel(mhz), color = C.p.textDim, style = MiniLiveLabel, maxLines = 1,
-                                modifier = Modifier.wrapContentHeight(unbounded = true).testTag("mini-live"),
-                            )
-                        }
+                Row(Modifier.fillMaxWidth().padding(top = MiniBarTop).padding(horizontal = Space.s).height(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (fm.live) LiveBar(fm.loading, state.isPlaying, Color.White.copy(alpha = 0.9f), C.p.accent, C.p.track, 2.dp, Modifier.weight(1f))
+                    else Box(Modifier.weight(1f).height(2.dp).clip(RoundedCornerShape(1.dp)).background(C.p.track))
+                    if (fm.live) {
+                        Spacer(Modifier.width(Space.s))
+                        // Centred on the bar's line, in the strip's own room: it adds no height.
+                        Text(
+                            liveLabel(mhz), color = C.p.textDim, style = MiniLiveLabel, maxLines = 1,
+                            modifier = Modifier.wrapContentHeight(unbounded = true).testTag("mini-live"),
+                        )
                     }
                 }
             } else {
@@ -613,6 +612,8 @@ fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
     var showQueue by remember { mutableStateOf(false) }
     val fm = shownFm(state)
     val dial = rememberDial(fm)
+    // On a station (or between stations, with the meter up) what shows is a radio, not a song.
+    val station = fm.live || fm.meter
     // How far the player is pulled down. It follows the finger exactly; a release closes it from
     // where it is (never springing back up first), or springs it back when it wasn't pulled far enough.
     val dragY = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -668,7 +669,7 @@ fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         // While another device plays (or the account's last state shows), the top line says
                         // where, in place of "NOW PLAYING": the header never changes height, so nothing
-                        // under it moves, and a tap opens the devices.
+                        // under it moves.
                         val r = state.remote
                         val last = state.resume
                         val where = when {
@@ -683,11 +684,16 @@ fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
                             if (showQueue) "QUEUE" else where?.uppercase() ?: "NOW PLAYING",
                             color = if (!showQueue && r != null) C.p.accentInk else C.p.textDim,
                             style = Typo.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = if (!showQueue && where != null) {
-                                Modifier.clip(RoundedCornerShape(Radius.s)).clickable { a.devices = DevicePick() }.testTag("np-where")
-                            } else Modifier,
+                            // Only a label: the devices open from the devices button below.
+                            modifier = if (!showQueue && where != null) Modifier.testTag("np-where") else Modifier,
                         )
-                        if (t.album.isNotBlank()) Text(
+                        // On a station the line under it names the station, never the album of what is on air.
+                        if (station) {
+                            if (fm.name.isNotBlank()) Text(
+                                fm.name, color = C.p.text, style = Typo.labelLarge, maxLines = 1, textAlign = TextAlign.Center,
+                                modifier = Modifier.basicMarquee(initialDelayMillis = 2000).testTag("np-station"),
+                            )
+                        } else if (t.album.isNotBlank()) Text(
                             t.album, color = C.p.text, style = Typo.labelLarge, maxLines = 1, textAlign = TextAlign.Center,
                             modifier = Modifier.basicMarquee(initialDelayMillis = 2000).combinedClickable(
                                 onLongClick = { a.trackMenu = TrackMenu(t) },
@@ -697,7 +703,9 @@ fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
                         )
                     }
                 }
-                IconButton(onClick = { a.trackMenu = TrackMenu(t) }, Modifier.offset(x = Space.m)) { Icon(Lu.more, "More", tint = C.p.text) }
+                // A station has no song menu (nothing of it is added to playlists, liked or opened as an album).
+                if (station) Spacer(Modifier.size(48.dp))
+                else IconButton(onClick = { a.trackMenu = TrackMenu(t) }, Modifier.offset(x = Space.m)) { Icon(Lu.more, "More", tint = C.p.text) }
             }
             Box(Modifier.weight(1f)) {
                 AnimatedContent(showQueue, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(180)) }, label = "npq") { q ->
@@ -723,6 +731,8 @@ private val HeartSlot = 48.dp
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dial: Dial? = null) {
+    // On a station (or between stations, with the meter up) what shows is a radio, not a song.
+    val station = fm.live || fm.meter
     val a = LocalActions.current
     val t = state.track ?: return
     val reading = if (fm.meter && dial != null) dialLine(drawnNeedle(dial, fm), fm.station) else null
@@ -754,7 +764,7 @@ private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dia
                     tr.imageUrl,
                     Modifier.fillMaxSize().shadow(28.dp, RoundedCornerShape(CoverRadius), ambientColor = Color.Black, spotColor = Color.Black)
                         .then(if (cur) Modifier.testTag("np-art") else Modifier).clip(RoundedCornerShape(CoverRadius))
-                        .combinedClickable(onLongClick = { a.trackMenu = TrackMenu(tr) }, onClick = {}),
+                        .combinedClickable(onLongClick = { if (!station) a.trackMenu = TrackMenu(tr) }, onClick = {}),
                     RoundedCornerShape(CoverRadius),
                 )
             }
@@ -771,26 +781,28 @@ private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dia
                 Text(
                     t.title, color = C.p.text, style = Typo.headlineSmall, maxLines = 1, textAlign = TextAlign.Center,
                     modifier = Modifier.basicMarquee(initialDelayMillis = 1500).pointerInput(t.id) {
-                        detectTapGestures(onLongPress = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); a.trackMenu = TrackMenu(t) })
+                        detectTapGestures(onLongPress = { if (!station) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); a.trackMenu = TrackMenu(t) } })
                     },
                 )
                 Spacer(Modifier.height(Space.xs))
                 // Tapping the artist opens their page (when the track knows them); long-press opens the menu.
                 Text(
-                    // While live, the station stands where the artist is (the meter's reading while it shows).
-                    reading ?: if (fm.live) fm.name else t.artist, color = C.p.textDim, style = Typo.bodyLarge, maxLines = 1, textAlign = TextAlign.Center,
+                    // The meter's reading while it shows; on a station, who is on air (the station is named above).
+                    reading ?: t.artist, color = C.p.textDim, style = Typo.bodyLarge, maxLines = 1, textAlign = TextAlign.Center,
                     modifier = Modifier.basicMarquee(initialDelayMillis = 1500).testTag("np-artist").then(
                         t.artistId?.takeIf { !fm.live }?.let { id ->
                             Modifier.combinedClickable(onLongClick = { a.trackMenu = TrackMenu(t) }) { a.nav.go(Route.Artist(id)); onClose() }
-                        } ?: Modifier.pointerInput(t.id) {
-                            detectTapGestures(onLongPress = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); a.trackMenu = TrackMenu(t) })
+                        } ?: Modifier.pointerInput(t.id, station) {
+                            detectTapGestures(onLongPress = { if (!station) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); a.trackMenu = TrackMenu(t) } })
                         },
                     ),
                 )
             }
             var fav by remember(t.id, t.favorite) { mutableStateOf(t.favorite) }
             val pop by animateFloatAsState(if (fav) 1.15f else 1f, tween(160), label = "fav")
-            TapIconButton(onClick = { fav = !fav; a.setFavorite(t.id, fav, track = true) }, Modifier.size(HeartSlot).testTag("np-heart")) {
+            // No heart on a station: it would like the song on air, and a station isn't its songs.
+            if (station) Spacer(Modifier.width(HeartSlot))
+            else TapIconButton(onClick = { fav = !fav; a.setFavorite(t.id, fav, track = true) }, Modifier.size(HeartSlot).testTag("np-heart")) {
                 Icon(
                     if (fav) Lu.heartFilled else Lu.heart, "Favorite",
                     tint = if (fav) C.p.danger else C.p.textDim, modifier = Modifier.size(24.dp).scale(pop),
@@ -1266,17 +1278,12 @@ internal fun QueueView(state: PlayerUi, fm: FmUi = FmUi()) {
 @Composable
 private fun OnAirQueue(state: PlayerUi, fm: FmUi) {
     val a = LocalActions.current
-    val upcoming = pe.boniface.medu.data.upcomingOnce(state.upcoming, state.track?.id)
     LazyColumn(Modifier.fillMaxSize().testTag("on-air"), contentPadding = PaddingValues(bottom = 12.dp)) {
         item { QueueHeading("On Air") }
         item { LiveCard(fm.name) }
-        state.track?.let { t -> item(key = "air-now") { QueueRow(t, current = true, playing = state.isPlaying, dim = false, onClick = a.player::toggle, onMore = { a.trackMenu = TrackMenu(t) }) } }
-        item { NextUpHeader("Coming up", onClear = null) }
-        if (upcoming.isEmpty()) item { QueueNote("This song is all the station has lined up for now") }
-        items(upcoming.size, key = { "air-${upcoming[it].id}" }) { i ->
-            val t = upcoming[i]
-            QueueRow(t, current = false, playing = false, dim = false, onClick = {}, onMore = { a.trackMenu = TrackMenu(t) })
-        }
+        // Only what is on air: a station has no queue to look through, and no song menus.
+        state.track?.let { t -> item(key = "air-now") { QueueRow(t, current = true, playing = state.isPlaying, dim = false, onClick = a.player::toggle) } }
+        item { QueueNote("The station plays what it plays. Use the dial to change station.") }
     }
 }
 

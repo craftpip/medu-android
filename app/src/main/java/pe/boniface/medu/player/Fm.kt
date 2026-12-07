@@ -43,6 +43,7 @@ import pe.boniface.medu.data.positionIn
 import pe.boniface.medu.data.scanTo
 import pe.boniface.medu.data.signal
 import pe.boniface.medu.data.tunePlan
+import pe.boniface.medu.data.planIndex
 import kotlin.math.abs
 
 /** A station's mark on the dial. */
@@ -105,6 +106,12 @@ class Fm(private val app: AppContainer) {
     }
 
     private var live: Live? = null
+    /** The station can't be played right now (the connection went): still tuned to it, and asked for again until it comes in. */
+    private var lost = false
+    private var rejoin: Job? = null
+    private var sinceRead = 0
+    /** The listener pressed Play on a station that couldn't be reached: it is still wanted. */
+    private var wanted = false
     private var player: Player? = null
     private var static: StaticPlayer? = null
     /** Repeat as it was before tuning in: a station plays in its own order, and repeat comes back after. */
@@ -144,8 +151,15 @@ class Fm(private val app: AppContainer) {
     private var tuning: Long? = null
         set(v) {
             field = v
-            app.player.setFmTuning(v != null)
+            tellPlaying()
         }
+
+    /**
+     * To the device tracking, this phone plays while a station is tuning in, and while the one it
+     * is on is only out of reach: a lost connection doesn't hand the music to another device.
+     */
+    private fun tellPlaying() =
+        app.player.setFmTuning(tuning != null || (live != null && lost && (player?.playWhenReady == true || wanted)))
     /** The station asked for is on the player: hearing it ends the tuning. */
     private var applied = false
     private var touched = 0L
@@ -190,7 +204,11 @@ class Fm(private val app: AppContainer) {
                 // A song that won't play: back to what is on air, as resuming does (not over and over).
                 retriedAt = SystemClock.elapsedRealtime()
                 log("song failed (${p.playerError?.errorCodeName}); tuning in again")
-                tune(l.id)
+                lost = true
+                tune(l.id, quiet = true)
+            } else if (events.contains(Player.EVENT_PLAYER_ERROR) && p.playerError != null && l != null) {
+                lost = true
+                rejoinWhenBack(l.id)
             }
             sync(false)
         }
@@ -248,7 +266,7 @@ class Fm(private val app: AppContainer) {
     // ------------------------------------------------------------ tuning in
 
     /** Tune in to station [id]: play what is on air now, from where it has got to. */
-    fun tune(id: String) {
+    fun tune(id: String, quiet: Boolean = false) {
         // Tuning in on the phone plays it here: stop controlling the other device, and pause it.
         app.connect.target.value?.let { there ->
             app.player.pinTo(null)
@@ -257,11 +275,14 @@ class Fm(private val app: AppContainer) {
         }
         val b = app.backend.value
         if (b == null || !online) {
-            app.message("FM needs a connection to your MĒDU Server")
+            if (!quiet) app.message("FM needs a connection to your MĒDU Server")
             return failedTo(id)
         }
-        tuning = SystemClock.elapsedRealtime()
-        holdUntil = SystemClock.elapsedRealtime() + HOLD_MS
+        // Asking again for the station already here makes no static: it just comes back.
+        if (!quiet) {
+            tuning = SystemClock.elapsedRealtime()
+            holdUntil = SystemClock.elapsedRealtime() + HOLD_MS
+        }
         applied = false
         tuningId = id
         sync(false)
@@ -279,12 +300,12 @@ class Fm(private val app: AppContainer) {
                 .getOrNull()
             val answered = now()
             if (station == null) {
-                app.message("That station can't be tuned in right now")
+                if (!quiet) app.message(if (live?.id == id) "Lost the station. It comes back when the connection does." else "That station can't be tuned in right now")
                 return@launch failedTo(id)
             }
             val offset = clockOffset(station.serverTime, asked, answered)
             if (station.serverTime > 0) skew = offset
-            play(station, offset)
+            play(station, offset, quiet = quiet && live?.id == id)
         }
     }
 
@@ -306,10 +327,10 @@ class Fm(private val app: AppContainer) {
         tune(id)
     }
 
-    private fun play(station: FmStation, offset: Long) {
+    private fun play(station: FmStation, offset: Long, quiet: Boolean = false) {
         val plan = tunePlan(station.onAir, now() + offset)
         if (plan == null) {
-            app.message("That station has nothing on air right now")
+            if (!quiet) app.message("That station has nothing on air right now")
             return failedTo(station.id)
         }
         val (first, at) = plan
@@ -321,7 +342,7 @@ class Fm(private val app: AppContainer) {
             scope.launch {
                 repeat(50) {
                     delay(100)
-                    if (player != null) return@launch play(station, offset)
+                    if (player != null) return@launch play(station, offset, quiet)
                 }
                 failedTo(station.id)
             }
@@ -342,8 +363,11 @@ class Fm(private val app: AppContainer) {
         p.prepare()
         p.play()
         applied = true
+        lost = false
+        wanted = false
+        sinceRead = 0
         log("live: ${fmLabel(station)} from ${"%.1f".format(java.util.Locale.US, at)} s into ${onAir.first().first.track.title}")
-        app.message("Live: ${fmLabel(station)}")
+        if (!quiet) app.message("Live: ${fmLabel(station)}")
         // The dial needs the stations, even when the FM page hasn't been opened.
         if (_stations.value == null) load()
         ticker?.cancel()
@@ -351,6 +375,8 @@ class Fm(private val app: AppContainer) {
             while (isActive) {
                 delay(1_000)
                 keepUp()
+                // The server says what is on air: its plan is read again now and then.
+                if (++sinceRead >= READ_EVERY) refresh()
                 sync(false)
             }
         }
@@ -384,6 +410,10 @@ class Fm(private val app: AppContainer) {
             return
         }
         live = null
+        lost = false
+        wanted = false
+        rejoin?.cancel()
+        rejoin = null
         heardAt = null
         ticker?.cancel()
         ticker = null
@@ -446,6 +476,12 @@ class Fm(private val app: AppContainer) {
             if (near != null) tune(near) else removeStationSongs(p)
             return true
         }
+        // The connection went while it played: what is here is stale, so ask the station again.
+        if (lost || p.playerError != null) {
+            wanted = true
+            tune(l.id)
+            return true
+        }
         if (p.playWhenReady) return false
         // Restored after a restart: nothing known of the station's clock, so ask it.
         if (l.starts.isEmpty()) {
@@ -496,6 +532,70 @@ class Fm(private val app: AppContainer) {
         if (left <= LOW_WATER) fetch(l)
     }
 
+    /**
+     * The station this phone is on couldn't be reached: ask again every few seconds while the
+     * listener wants to hear it, so it comes back by itself, on what is on air by then.
+     */
+    private fun rejoinWhenBack(id: String) {
+        if (rejoin?.isActive == true) return
+        rejoin = scope.launch {
+            while (isActive) {
+                delay(REJOIN_MS)
+                val p = player ?: return@launch
+                if (live?.id != id || !lost) return@launch
+                // Paused: Play asks the station again.
+                if (!p.playWhenReady && !wanted) return@launch
+                if (tuneJob?.isActive != true) tune(id, quiet = true)
+            }
+        }
+    }
+
+    /**
+     * Read the station's plan again and go by it: the studio changed it (a tune request for the
+     * station this phone is already on), the connection came back, or just time passed. On what is
+     * on air already, only what follows is replaced; otherwise it moves to what is on air.
+     */
+    fun refresh() {
+        val l = live ?: return
+        sinceRead = 0
+        val p = player ?: return
+        if (lost || l.starts.isEmpty()) {
+            if (p.playWhenReady && tuneJob?.isActive != true) tune(l.id, quiet = true)
+            return
+        }
+        val b = app.backend.value ?: return
+        if (l.fetching || tuneJob?.isActive == true) return
+        l.fetching = true
+        scope.launch {
+            val station = runCatching { b.fmStation(l.id) }.getOrNull()
+            l.fetching = false
+            if (live !== l || station == null) return@launch
+            val i = p.currentMediaItemIndex
+            val at = planIndex(station.onAir, now() + l.offset, l.ids.getOrNull(i), l.starts.getOrNull(i))
+            if (at == null) {
+                // Something else is on air now. Paused, Play finds that out for itself.
+                if (p.playWhenReady) {
+                    log("the station has moved on: going to what is on air")
+                    play(station, l.offset, quiet = true)
+                } else lost = true
+                return@launch
+            }
+            while (l.lengths.size <= i) l.lengths += station.onAir[at].seconds
+            l.lengths[i] = station.onAir[at].seconds
+            val rest = station.onAir.drop(at + 1).mapNotNull { o -> onAirItem(o.track)?.let { o to it } }
+            val held = (i + 1 until l.ids.size).map { l.ids[it] to l.starts.getOrNull(it) }
+            if (held == rest.map { it.first.track.id to it.first.start }) return@launch
+            while (l.ids.size > i + 1) l.ids.removeAt(l.ids.lastIndex)
+            while (l.starts.size > i + 1) l.starts.removeAt(l.starts.lastIndex)
+            while (l.lengths.size > i + 1) l.lengths.removeAt(l.lengths.lastIndex)
+            l.ids += rest.map { it.first.track.id }
+            l.starts += rest.map { it.first.start }
+            l.lengths += rest.map { it.first.seconds }
+            p.replaceMediaItems(i + 1, p.mediaItemCount, rest.map { it.second })
+            log("the station's plan changed: ${rest.size} to come replaced")
+        }
+    }
+
     private fun fetch(l: Live) {
         if (l.fetching) return
         val b = app.backend.value ?: return
@@ -519,6 +619,7 @@ class Fm(private val app: AppContainer) {
 
     /** The listener paused: no static over the silence, even if a station was on its way. */
     fun quiet() {
+        wanted = false
         if (tuning != null || tuneJob?.isActive == true) {
             tuneJob?.cancel()
             tuning = null
@@ -530,6 +631,11 @@ class Fm(private val app: AppContainer) {
     private fun failedTo(id: String) {
         tuning = null
         tuningId = null
+        // Still tuned to it: it is asked for again until it comes in.
+        if (live?.id == id) {
+            lost = true
+            rejoinWhenBack(id)
+        }
         if (dialled.remove(id)) failed = id
         sync(false)
     }
@@ -706,6 +812,7 @@ class Fm(private val app: AppContainer) {
      * moved the needle (only that can tune a station in).
      */
     private fun sync(moved: Boolean) {
+        tellPlaying()
         val p = player
         val liveId = live?.id
         val playing = playingNow(p)
@@ -891,6 +998,10 @@ class Fm(private val app: AppContainer) {
 
         /** Ask the station for more songs once this few are left after the current one. */
         private const val LOW_WATER = 2
+        /** How often a station that can't be reached is asked for again (ms). */
+        private const val REJOIN_MS = 5_000L
+        /** How often the station's plan is read again while tuned in (ticks of a second). */
+        private const val READ_EVERY = 20
         /** The needle rests this long on a station before the server is asked for it. */
         private const val REST_MS = 300L
         /** A station that has been left is stopped once its music has faded. */

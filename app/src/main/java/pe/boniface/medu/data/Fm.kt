@@ -97,6 +97,18 @@ fun tunePlan(onAir: List<OnAir>, serverNow: Long): Pair<Int, Double>? {
 }
 
 /**
+ * Where, in a station's plan read again, the item playing here is (the one with [id] that began
+ * at [start]), or null when it is no longer on air at [serverNow]: taken off, moved, or over
+ * by more than a late start allows.
+ */
+fun planIndex(onAir: List<OnAir>, serverNow: Long, id: String?, start: Long?): Int? {
+    val i = onAir.indexOfFirst { it.track.id == id && it.start == start }
+    if (i < 0) return null
+    // Heard a little behind the clock (a spoken item that came on late), it is let finish.
+    return i.takeIf { positionIn(onAir[i].start, serverNow) < onAir[i].seconds + LATE_OK }
+}
+
+/**
  * A song heard from its start [late] seconds after the clock has it start (below 0: early): the
  * lag it plays on with, or null to catch up with the clock instead. A spoken item a few seconds
  * late still starts at its beginning; a song more than [DRIFT] late starts that far in, which is

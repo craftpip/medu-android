@@ -315,6 +315,8 @@ class PlayerConnection(private val context: Context, private val app: AppContain
         // The server moves the music by pushing "play" down this phone's socket: make sure it's up.
         reachable = { app.remoteLink?.ensureLive(6_000) == true },
     ) { last ->
+        // A station comes back as the station, on what is on air now.
+        last.fm?.let { return@resumeHere app.fm.tuneIn(it.id) }
         scope.launch {
             // Here directly: the device's queue from that song when the server has it, else the song.
             val q = connect.lastQueue(last)

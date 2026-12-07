@@ -100,6 +100,8 @@ data class LastState(
     val repeatMode: Int = 0,
     /** Epoch seconds. */
     val updated: Double? = null,
+    /** The MĒDU FM station that state is (its track is only what was on air), or null. */
+    val fm: TunedStation? = null,
 )
 
 /**
@@ -272,6 +274,7 @@ internal data class LastStateBody(
     val shuffle: Boolean? = null,
     val repeat: String? = null,
     val updated: Double? = null,
+    val fm: PartyFmBody? = null,
 )
 
 @Serializable
@@ -356,6 +359,7 @@ private fun lastStateOf(b: LastStateBody, devices: List<Device>, image: CoverUrl
         shuffle = b.shuffle == true,
         repeatMode = repeatFromWord(b.repeat) ?: 0,
         updated = b.updated,
+        fm = b.fm?.takeIf { it.id.isNotEmpty() }?.let { TunedStation(it.id, it.name.orEmpty(), it.frequency.orEmpty()) },
     )
 }
 

@@ -73,6 +73,8 @@ class NowPlayingScreenshotTest {
     @Test fun localLongNoArt() = np("local-long-no-art", Fixtures.local(Fixtures.long))
     @Test fun following() = np("following", Fixtures.following())
     @Test fun followingLongName() = np("following-long-name", Fixtures.following(Fixtures.long, name = "Living-room PC with a very long name"))
+    /** A station (here the one another device is on): the station under the top line, no heart, no menu. */
+    @Test fun station() = np("station", Fixtures.following().let { it.copy(remote = it.remote!!.copy(fm = pe.boniface.medu.data.TunedStation("fm1", "Bravo", "92.3"))) })
     @Test fun lastState() = np("last-state", Fixtures.lastState())
     @Test fun lastStateResuming() = np("last-state-resuming", Fixtures.lastState(resuming = true))
     @Test fun localLight() = np("local-playing-light", Fixtures.local(), dark = false)
