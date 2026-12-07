@@ -11,8 +11,16 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import pe.boniface.medu.data.ApiException
+import pe.boniface.medu.data.ClockSample
 import pe.boniface.medu.data.FmListWire
 import pe.boniface.medu.data.FmStation
 import pe.boniface.medu.data.FmWire
@@ -56,7 +64,12 @@ interface MeduApi : MeduFeatures {
     suspend fun fmStations(): List<FmStation>
     /** One station on air, with the next few songs and their start times. */
     suspend fun fmStation(id: String): FmStation
+    /** One reading of the server's clock (`GET /backend/v1/time`); fails on a server without it. */
+    suspend fun fmClock(): ClockSample
 }
+
+@Serializable
+internal data class TimeWire(val time: Long = 0)
 
 /** `{"libraries": {id: library_id}}`, from `playlists/libraries` and `tracks/libraries`. */
 @Serializable
@@ -190,6 +203,33 @@ class MeduClient(private val req: Requests, private val map: Mappers = Mappers(r
 
     override suspend fun fmStation(id: String): FmStation =
         Net.json.decodeFromString<FmWire>(req.backend("GET", "fm/$id")).toStation(map::track)
+
+    /**
+     * Timed on OkHttp's own thread, as near the wire as it gets: a reading timed after a hop to a
+     * busy main thread would look later than it was. Cancelling it cancels the request, so a
+     * caller's time limit holds even on a server that doesn't answer.
+     */
+    override suspend fun fmClock(): ClockSample = suspendCancellableCoroutine { c ->
+        // No sign-in needed: a plain request, so a refusal can't count as a rejected sign-in.
+        val call = req.http.client.newCall(Request.Builder().url(req.backendUrl("time")).build())
+        c.invokeOnCancellation { call.cancel() }
+        val asked = System.currentTimeMillis()
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = c.resumeWithException(ApiException(Net.friendly(e)))
+
+            override fun onResponse(call: Call, response: Response) {
+                val answered = System.currentTimeMillis()
+                val result = runCatching {
+                    response.use { r ->
+                        val body = r.body?.string().orEmpty()
+                        if (!r.isSuccessful) throw ApiException(Net.errorText(r.code, body), r.code)
+                        ClockSample(Net.json.decodeFromString<TimeWire>(body).time, asked, answered)
+                    }
+                }
+                result.fold({ c.resume(it) }, { c.resumeWithException(it) })
+            }
+        })
+    }
 
     override suspend fun feedback(id: String, rating: Rating) {
         req.backend("POST", "feedback", body = JsonObject(mapOf("item_id" to JsonPrimitive(id), "rating" to JsonPrimitive(rating.wire))))

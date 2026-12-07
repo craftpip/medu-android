@@ -2,6 +2,7 @@ package pe.boniface.medu.data
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlin.math.abs
 
 /*
  * MĒDU FM: stations that are always on air (MĒDU Server). The server runs each station on
@@ -50,10 +51,22 @@ data class FmStation(
     val onAir: List<OnAir> = emptyList(),
     /** The server's clock when it answered (ms). */
     val serverTime: Long = 0,
+    /** What the studio plays over the station and hasn't finished yet. */
+    val over: List<Over> = emptyList(),
 )
+
+/**
+ * Audio the studio plays OVER a station (an announcement, an ad, a jingle) without changing its
+ * plan: from [start] (server ms) for [seconds], with the station turned down to [duck] times its
+ * volume under it (1 = not at all, 0 = silent). Its audio comes like any song's, by [id].
+ */
+data class Over(val id: String, val start: Long, val seconds: Double, val duck: Float, val name: String = "")
 
 @Serializable
 internal data class OnAirWire(val item: JfItem, val start: Long = 0, val seconds: Double = 0.0)
+
+@Serializable
+internal data class OverWire(val id: String = "", val start: Long = 0, val seconds: Double = 0.0, val duck: Double = 1.0, val name: String = "")
 
 /** A station as `GET /backend/v1/fm` and `/fm/{id}` carry it. */
 @Serializable
@@ -65,6 +78,7 @@ internal data class FmWire(
     val now: OnAirWire,
     val next: List<OnAirWire> = emptyList(),
     @SerialName("server_time") val serverTime: Long = 0,
+    val over: List<OverWire> = emptyList(),
 )
 
 @Serializable
@@ -74,6 +88,8 @@ internal fun FmWire.toStation(track: (JfItem) -> Track) = FmStation(
     id = id, name = name, frequency = frequency, description = description,
     onAir = (listOf(now) + next).map { OnAir(track(it.item), it.start, it.seconds) },
     serverTime = serverTime,
+    over = over.filter { it.id.isNotEmpty() && it.seconds > 0 }
+        .map { Over(it.id, it.start, it.seconds, it.duck.toFloat().coerceIn(0f, 1f), it.name) },
 )
 
 /** Where the station is in a song that started at [start], in seconds, at [serverNow]. */
@@ -122,6 +138,72 @@ fun lagAtStart(late: Double, seconds: Double): Double? {
 
 /** Server clock minus this phone's: the server answered half way through the round trip, as near as we can tell. */
 fun clockOffset(serverTime: Long, asked: Long, answered: Long): Long = serverTime - (asked + answered) / 2
+
+/** One reading of the server's clock (`GET /backend/v1/time`): its [serverTime], and this phone's clock when it was [asked] and [answered] (ms). */
+data class ClockSample(val serverTime: Long, val asked: Long, val answered: Long) {
+    val rtt: Long get() = answered - asked
+}
+
+/**
+ * Server clock minus this phone's, from readings taken back to back: the quickest round trip
+ * says it best, as a slow one may have waited on either leg. Null with nothing usable.
+ */
+fun bestOffset(samples: List<ClockSample>): Long? =
+    samples.filter { it.serverTime > 0 && it.rtt >= 0 }.minByOrNull { it.rtt }?.let { clockOffset(it.serverTime, it.asked, it.answered) }
+
+/** Off the station's clock by more than this (seconds), a song that plays on is put right. */
+const val NUDGE = 0.35
+/** Not put right this close (seconds) to the end of the song: it is about to give way anyway. */
+const val NUDGE_END = 3.0
+
+/**
+ * Where to put a song that is at [position] when the clock says [expected] (seconds into it, on
+ * air for [length]), or null to let it play on: near enough, not begun yet by the clock, or so
+ * close to its end that a jump would only clip it.
+ */
+fun driftFix(position: Double, expected: Double, length: Double): Double? =
+    expected.takeIf { it >= 0 && it < length - NUDGE_END && position < length - NUDGE_END && abs(it - position) > NUDGE }
+
+/** An over item starting with this little (seconds) left is not worth starting. */
+const val OVER_LAST = 0.5
+/** The station turns down over this long (ms) before an over item starts... */
+const val DUCK_DOWN_MS = 500L
+/** ...and back up over this long (ms) after it ends. */
+const val DUCK_UP_MS = 1_000L
+
+/** When [o] ends (server ms). */
+fun overEnd(o: Over): Long = o.start + (o.seconds * 1000).toLong()
+
+/** Where (seconds) to start [o] from at [serverNow]: 0 before it begins, null once it has (all but) ended. */
+fun overOffset(o: Over, serverNow: Long): Double? {
+    val at = (serverNow - o.start) / 1000.0
+    return if (at >= o.seconds - OVER_LAST) null else maxOf(at, 0.0)
+}
+
+/**
+ * The over item to get ready at [serverNow]: the first not [done] that has not ended and starts
+ * within [ahead] ms (or has begun already). Null when none is due.
+ */
+fun nextOver(over: List<Over>, serverNow: Long, done: Set<String>, ahead: Long): Over? =
+    over.filter { it.id !in done && overOffset(it, serverNow) != null && it.start - serverNow <= ahead }.minByOrNull { it.start }
+
+/**
+ * How loud the station is (times its own volume) at [serverNow] under the over items [over]: down
+ * to each one's duck over [DUCK_DOWN_MS] before it starts, held, and back up over [DUCK_UP_MS]
+ * after it ends. Where two overlap, the lower wins.
+ */
+fun duckLevel(over: List<Over>, serverNow: Long): Float = over.minOfOrNull { o ->
+    val end = overEnd(o)
+    // How far down it is, 0 (not at all) to 1 (all the way to its duck).
+    val down = when {
+        serverNow < o.start - DUCK_DOWN_MS -> 0f
+        serverNow < o.start -> (serverNow - (o.start - DUCK_DOWN_MS)).toFloat() / DUCK_DOWN_MS
+        serverNow <= end -> 1f
+        serverNow < end + DUCK_UP_MS -> 1f - (serverNow - end).toFloat() / DUCK_UP_MS
+        else -> 0f
+    }
+    1f - down * (1f - o.duck.coerceIn(0f, 1f))
+} ?: 1f
 
 /** What a station's dial shows: "98.3 Midnight FM", or the name alone. */
 fun fmLabel(s: FmStation): String = if (s.frequency.isEmpty()) s.name else "${s.frequency} ${s.name}"

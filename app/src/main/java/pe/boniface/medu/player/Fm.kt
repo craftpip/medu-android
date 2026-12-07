@@ -3,11 +3,13 @@ package pe.boniface.medu.player
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import pe.boniface.medu.BuildConfig
 import pe.boniface.medu.app.AppContainer
 import pe.boniface.medu.data.Band
@@ -44,6 +47,16 @@ import pe.boniface.medu.data.scanTo
 import pe.boniface.medu.data.signal
 import pe.boniface.medu.data.tunePlan
 import pe.boniface.medu.data.planIndex
+import pe.boniface.medu.data.ClockSample
+import pe.boniface.medu.data.Over
+import pe.boniface.medu.data.bestOffset
+import pe.boniface.medu.data.driftFix
+import pe.boniface.medu.data.duckLevel
+import pe.boniface.medu.data.nextOver
+import pe.boniface.medu.data.overEnd
+import pe.boniface.medu.data.overOffset
+import pe.boniface.medu.data.DUCK_UP_MS
+import pe.boniface.medu.data.NUDGE
 import kotlin.math.abs
 
 /** A station's mark on the dial. */
@@ -91,13 +104,23 @@ class Fm(private val app: AppContainer) {
 
     /** The station this phone is tuned to: by queue position, each song's id and when it starts on the station's clock (ms). */
     private class Live(
-        val id: String, val name: String, val offset: Long, val ids: MutableList<String>, val starts: MutableList<Long>,
+        val id: String, val name: String,
+        /** Server clock minus this phone's (ms): measured on tuning in, and again now and then. */
+        var offset: Long, val ids: MutableList<String>, val starts: MutableList<Long>,
         /** The station as playback reports name it to other devices. */
         val tag: TunedStation,
         /** How long each is on air (seconds): less than the song when the studio cut it short. */
         val lengths: MutableList<Double> = ArrayList(),
     ) {
         var fetching = false
+        /** A tune request came while the plan was being read: read it again once that is done, as it may be older than the request. */
+        var again = false
+        /** What the studio plays over the station, as last read. */
+        var over: List<Over> = emptyList()
+        /** The queue position last seen, when its place was last judged or set (elapsed ms), and how often it was put right. */
+        var item = -1
+        var judged = 0L
+        var nudges = 0
         /**
          * How far behind the clock (seconds; below 0, ahead) the song at this queue position is
          * let play, so that it was heard from its start (see [lagAtStart]).
@@ -181,6 +204,27 @@ class Fm(private val app: AppContainer) {
     private var heardAt: Long? = null
     /** Server clock minus this phone's (ms), as last measured. */
     private var skew = 0L
+    private var sinceClock = 0
+    private var clockJob: Job? = null
+    /** The station's song was last put right on the clock then (elapsed ms): the moment it buffers after is not a station coming in. */
+    private var nudged = 0L
+
+    // ---- over items: what the studio plays over the station, on a player of their own
+    private var overPlayer: Player? = null
+    /** The over item on that player, and the station it is over. */
+    private var overOn: Over? = null
+    private var overStation: String? = null
+    /** Over items played to their end, or that wouldn't play: never again. */
+    private val overDone = LinkedHashSet<String>()
+    /** Over items the station is turned down for: loaded, playing, or fading back up. */
+    private val ducking = ArrayList<Over>()
+    /** Once an over item has begun to sound, it is put on the clock (once). */
+    private var overAligned = false
+    private var overJob: Job? = null
+    private var duckJob: Job? = null
+    private val _duck = MutableStateFlow(1f)
+    /** How far the station is turned down under an over item (0 to 1): the player multiplies its volume by this. */
+    val duck: StateFlow<Float> = _duck
 
     val isLive: Boolean get() = live != null
 
@@ -211,6 +255,7 @@ class Fm(private val app: AppContainer) {
                 rejoinWhenBack(l.id)
             }
             sync(false)
+            overCheck()
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -230,10 +275,34 @@ class Fm(private val app: AppContainer) {
         }
     }
 
-    /** The playback service's player and static, while it runs. */
-    fun attach(p: Player, s: StaticPlayer) {
+    private val overListener = object : Player.Listener {
+        override fun onPlaybackStateChanged(state: Int) {
+            val o = overOn ?: return
+            if (state == Player.STATE_ENDED) {
+                log("over: ${o.name} played out")
+                endOver(o)
+            } else if (state == Player.STATE_READY) alignOver()
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) alignOver()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val o = overOn ?: return
+            // Not tried again: the station comes back up at once rather than stay down over silence.
+            log("over: ${o.name} won't play (${error.errorCodeName})")
+            overDone += o.id
+            stopOver()
+        }
+    }
+
+    /** The playback service's player and static, and the player for over items, while it runs. */
+    fun attach(p: Player, s: StaticPlayer, over: Player) {
         player = p
         static = s
+        overPlayer = over
+        over.addListener(overListener)
         asked = null
         placeHeard = -1f
         p.addListener(listener)
@@ -243,7 +312,10 @@ class Fm(private val app: AppContainer) {
     fun detach(p: Player) {
         if (player !== p) return
         stop()
+        stopOver()
         p.removeListener(listener)
+        overPlayer?.removeListener(overListener)
+        overPlayer = null
         player = null
         static = null
     }
@@ -294,17 +366,23 @@ class Fm(private val app: AppContainer) {
         tuneJob?.cancel()
         tuneJob = scope.launch {
             log("tuning in to $id")
+            // The server's clock, read while the station is asked for: where to start depends on it.
+            val clock = async { measureClock(b) }
             val asked = now()
             val station = runCatching { b.fmStation(id) }
                 .onFailure { android.util.Log.w("MEDU", "MĒDU FM: tuning in failed", it) }
                 .getOrNull()
             val answered = now()
             if (station == null) {
+                clock.cancel()
                 if (!quiet) app.message(if (live?.id == id) "Lost the station. It comes back when the connection does." else "That station can't be tuned in right now")
                 return@launch failedTo(id)
             }
-            val offset = clockOffset(station.serverTime, asked, answered)
-            if (station.serverTime > 0) skew = offset
+            // A server without the clock: its time in the answer, late by however long it took to make it.
+            val measured = clock.await()
+            val offset = measured ?: clockOffset(station.serverTime, asked, answered)
+            if (measured != null || station.serverTime > 0) skew = offset
+            log("clock: server ${if (offset >= 0) "+" else ""}$offset ms (${if (measured != null) "measured" else "from the station's answer"})")
             play(station, offset, quiet = quiet && live?.id == id)
         }
     }
@@ -357,7 +435,7 @@ class Fm(private val app: AppContainer) {
             station.id, fmLabel(station), offset, onAir.mapTo(ArrayList()) { it.first.track.id }, onAir.mapTo(ArrayList()) { it.first.start },
             TunedStation(station.id, station.name, station.frequency),
             onAir.mapTo(ArrayList()) { it.first.seconds },
-        )
+        ).also { it.over = station.over }
         p.repeatMode = Player.REPEAT_MODE_OFF
         p.setMediaItems(onAir.map { it.second }, 0, (at * 1000).toLong())
         p.prepare()
@@ -366,6 +444,7 @@ class Fm(private val app: AppContainer) {
         lost = false
         wanted = false
         sinceRead = 0
+        sinceClock = 0
         log("live: ${fmLabel(station)} from ${"%.1f".format(java.util.Locale.US, at)} s into ${onAir.first().first.track.title}")
         if (!quiet) app.message("Live: ${fmLabel(station)}")
         // The dial needs the stations, even when the FM page hasn't been opened.
@@ -377,10 +456,41 @@ class Fm(private val app: AppContainer) {
                 keepUp()
                 // The server says what is on air: its plan is read again now and then.
                 if (++sinceRead >= READ_EVERY) refresh()
+                // And its clock: this phone's may drift from it.
+                if (++sinceClock >= CLOCK_EVERY) resync()
                 sync(false)
+                overCheck()
             }
         }
         sync(false)
+        overCheck()
+    }
+
+    /**
+     * Server clock minus this phone's (ms), from a few readings of the server's clock back to
+     * back; null when it has no clock to read (an older server) or doesn't answer in time.
+     */
+    private suspend fun measureClock(b: pe.boniface.medu.data.MusicBackend): Long? {
+        val samples = ArrayList<ClockSample>()
+        withTimeoutOrNull(CLOCK_WAIT_MS) {
+            repeat(CLOCK_SAMPLES) {
+                samples += runCatching { b.fmClock() }.getOrNull() ?: return@withTimeoutOrNull
+            }
+        }
+        return bestOffset(samples)
+    }
+
+    /** Read the server's clock again while a station is on; a failed reading keeps the last. */
+    private fun resync() {
+        sinceClock = 0
+        if (clockJob?.isActive == true) return
+        val b = app.backend.value ?: return
+        clockJob = scope.launch {
+            val offset = measureClock(b) ?: return@launch
+            if (offset != skew) log("clock: server ${if (offset >= 0) "+" else ""}$offset ms (was $skew)")
+            skew = offset
+            live?.let { if (it.starts.isNotEmpty()) it.offset = offset }
+        }
     }
 
     /**
@@ -412,6 +522,7 @@ class Fm(private val app: AppContainer) {
         live = null
         lost = false
         wanted = false
+        stopOver()
         rejoin?.cancel()
         rejoin = null
         heardAt = null
@@ -522,12 +633,34 @@ class Fm(private val app: AppContainer) {
         val catchUp = expected?.let { it - lag }?.takeIf { heard && it >= 0 && it < duration - 2 && abs(it - position) > DRIFT }
         // Cut short in the studio: on to the next when its time on air is up.
         val length = l.lengths.getOrNull(i) ?: duration
+        // A new song, like a jump, is judged only once it has played a while.
+        val clock = SystemClock.elapsedRealtime()
+        if (l.item != i) {
+            l.item = i
+            l.judged = clock
+            l.nudges = 0
+        }
         if (heard && left > 0 && cutShort(length, duration) && position >= length) {
             log("cut short in the studio at ${"%.1f".format(java.util.Locale.US, length)} s: on to the next")
+            l.judged = clock
             p.seekTo(i + 1, 0L)
         } else if (catchUp != null) {
             log("off the clock by ${"%.1f".format(java.util.Locale.US, catchUp - position)} s: catching up")
+            l.judged = clock
             p.seekTo((catchUp * 1000).toLong())
+        } else if (heard && expected != null && l.lag?.first == i && clock - l.judged >= JUDGE_MS) {
+            // Every few seconds, a song a little off the clock (buffering held it back, or this
+            // phone's clock was read better since) is put back on it, as every device tuned in
+            // should be heard together. The lag a spoken item was let start with stays.
+            l.judged = clock
+            val to = driftFix(position, expected - lag, minOf(length, duration))
+            // A file that can't be sought exactly would be jumped about every time: a few tries a song.
+            if (to != null && l.nudges < NUDGES) {
+                l.nudges++
+                log("off the clock by %d ms: put right (%.2f s → %.2f s)".format(java.util.Locale.US, ((to - position) * 1000).toLong(), position, to))
+                nudged = clock
+                p.seekTo((to * 1000).toLong())
+            }
         }
         if (left <= LOW_WATER) fetch(l)
     }
@@ -564,12 +697,21 @@ class Fm(private val app: AppContainer) {
             return
         }
         val b = app.backend.value ?: return
-        if (l.fetching || tuneJob?.isActive == true) return
+        if (tuneJob?.isActive == true) return
+        // A tune request may bring an over item a few seconds off: never dropped for a read already under way.
+        if (l.fetching) {
+            l.again = true
+            return
+        }
         l.fetching = true
         scope.launch {
             val station = runCatching { b.fmStation(l.id) }.getOrNull()
             l.fetching = false
-            if (live !== l || station == null) return@launch
+            if (live !== l || station == null) return@launch readAgain(l)
+            // What the studio plays over it changes nothing of what plays here.
+            l.over = station.over
+            overCheck()
+            readAgain(l)
             val i = p.currentMediaItemIndex
             val at = planIndex(station.onAir, now() + l.offset, l.ids.getOrNull(i), l.starts.getOrNull(i))
             if (at == null) {
@@ -596,6 +738,13 @@ class Fm(private val app: AppContainer) {
         }
     }
 
+    /** A tune request came during a read: the plan is read again now. */
+    private fun readAgain(l: Live) {
+        if (!l.again) return
+        l.again = false
+        if (live === l) refresh()
+    }
+
     private fun fetch(l: Live) {
         if (l.fetching) return
         val b = app.backend.value ?: return
@@ -604,7 +753,10 @@ class Fm(private val app: AppContainer) {
             val station = runCatching { b.fmStation(l.id) }.getOrNull()
             l.fetching = false
             // Tuned elsewhere (or off) while we waited.
-            if (live !== l || station == null) return@launch
+            if (live !== l || station == null) return@launch readAgain(l)
+            l.over = station.over
+            overCheck()
+            readAgain(l)
             val last = l.starts.lastOrNull() ?: Long.MIN_VALUE
             val fresh = station.onAir.filter { it.start > last }.mapNotNull { o -> onAirItem(o.track)?.let { o to it } }
             if (fresh.isEmpty()) return@launch
@@ -638,6 +790,126 @@ class Fm(private val app: AppContainer) {
         }
         if (dialled.remove(id)) failed = id
         sync(false)
+    }
+
+    // ------------------------------------------------------------ over items
+
+    /**
+     * What the studio plays over the station (an announcement, an ad, a jingle), on a player of
+     * its own: got ready ahead, started when the station's clock says, the station turned down
+     * under it. Only while the station plays here; otherwise it stops and the station's volume
+     * comes back. On every player event, every second, and whenever the plan is read.
+     */
+    private fun overCheck() {
+        val op = overPlayer ?: return
+        // Not held back while a station comes in: the over item is down under the static with the music.
+        val l = live?.takeIf { !lost && it.starts.isNotEmpty() && playingNow(player) }
+        if (l == null) {
+            if (overOn != null || ducking.isNotEmpty() || _duck.value != 1f) stopOver()
+            return
+        }
+        if (overOn != null && overStation != l.id) stopOver()
+        if (overOn != null) return
+        val serverNow = now() + l.offset
+        val o = nextOver(l.over, serverNow, overDone, OVER_AHEAD_MS) ?: return
+        val from = overOffset(o, serverNow) ?: return
+        val b = app.backend.value ?: return
+        overOn = o
+        overStation = l.id
+        overAligned = false
+        ducking.removeAll { it.id == o.id }
+        ducking += o
+        // Its audio comes as any song's does, by its id. Not in the queue: never shown, kept or reported.
+        val uri = b.streamUrl(o.id, app.store.settings.value.maxBitrate)
+        op.volume = _music.value
+        op.setMediaItem(MediaItem.Builder().setMediaId(o.id).setUri(uri).build(), (from * 1000).toLong())
+        op.playWhenReady = false
+        op.prepare()
+        val wait = o.start - serverNow
+        log(if (wait > 0) "over: ${o.name} in %.1f s".format(java.util.Locale.US, wait / 1000.0) else "over: ${o.name} from %.1f s in".format(java.util.Locale.US, from))
+        overJob?.cancel()
+        overJob = scope.launch {
+            // Ready ahead, it starts on the clock; begun already, at once from where it has got to.
+            delay(wait.coerceAtLeast(0))
+            if (overOn !== o) return@launch
+            op.play()
+            // Its time is up when the clock says, whatever is left of the file.
+            delay((overEnd(o) - (now() + l.offset)).coerceAtLeast(0))
+            if (overOn === o) {
+                log("over: ${o.name} done")
+                endOver(o)
+            }
+        }
+        startDuck()
+    }
+
+    /** As the over item begins to sound (late, if it was slow to come): put on the clock, once. */
+    private fun alignOver() {
+        val op = overPlayer ?: return
+        val o = overOn ?: return
+        val l = live ?: return
+        if (overAligned || !op.isPlaying) return
+        overAligned = true
+        val expected = (now() + l.offset - o.start) / 1000.0
+        val position = op.currentPosition / 1000.0
+        if (abs(expected - position) > NUDGE && expected >= 0 && expected < o.seconds - 1.0) {
+            log("over: ${o.name} off the clock by %d ms: put right".format(java.util.Locale.US, ((expected - position) * 1000).toLong()))
+            op.seekTo((expected * 1000).toLong())
+        }
+    }
+
+    /** The over item [o] has played: never again, and the station comes back up from now. */
+    private fun endOver(o: Over) {
+        overDone += o.id
+        while (overDone.size > 500) overDone.remove(overDone.first())
+        overJob?.cancel()
+        overJob = null
+        overOn = null
+        overStation = null
+        overPlayer?.run {
+            stop()
+            clearMediaItems()
+        }
+        // Over before its time (a shorter file): the fade back up starts now, not at the listed end.
+        val i = ducking.indexOfFirst { it.id == o.id }
+        val l = live
+        if (i >= 0 && l != null) {
+            val played = (now() + l.offset - o.start) / 1000.0
+            ducking[i] = o.copy(seconds = played.coerceIn(0.0, o.seconds))
+        }
+        startDuck()
+    }
+
+    /** Stop any over item (the station paused, left, or moved to another device) and give the station its volume back at once. */
+    private fun stopOver() {
+        overJob?.cancel()
+        overJob = null
+        duckJob?.cancel()
+        duckJob = null
+        overOn?.let { log("over: ${it.name} stopped") }
+        overOn = null
+        overStation = null
+        ducking.clear()
+        overPlayer?.run {
+            stop()
+            clearMediaItems()
+        }
+        _duck.value = 1f
+    }
+
+    /** Follow the station's level under its over items, smoothly, until it is back up. */
+    private fun startDuck() {
+        if (duckJob?.isActive == true) return
+        duckJob = scope.launch {
+            while (isActive) {
+                val serverNow = now() + (live?.offset ?: skew)
+                ducking.removeAll { overEnd(it) + DUCK_UP_MS < serverNow && it !== overOn }
+                _duck.value = duckLevel(ducking, serverNow)
+                if (ducking.isEmpty()) break
+                delay(DUCK_STEP_MS)
+            }
+            _duck.value = 1f
+        }
     }
 
     // ------------------------------------------------------------ the FM page
@@ -878,10 +1150,12 @@ class Fm(private val app: AppContainer) {
         }
 
         // ---- levels
-        val heard = liveId != null && loaded && playing && heard()
+        val clock = SystemClock.elapsedRealtime()
+        // Just put right on the clock, the song buffers a moment: still on air, no static over it.
+        val nudging = clock - nudged < NUDGE_QUIET_MS
+        val heard = liveId != null && loaded && playing && (heard() || nudging)
         // One being tuned in has arrived when its song is heard (or it has taken too long), and
         // not before the static has been heard a moment, however quickly it came.
-        val clock = SystemClock.elapsedRealtime()
         tuning = tuning?.takeIf { clock - it < 90_000 && !(heard && applied && clock >= holdUntil) }
         if (tuning == null) tuningId = null
         heardAt = if (heard && tuning == null) heardAt ?: clock else null
@@ -906,6 +1180,8 @@ class Fm(private val app: AppContainer) {
             asked = hiss to music
             static?.setLevel(hiss)
             _music.value = music
+            // An over item is part of the station: it fades with it as the needle moves off.
+            overPlayer?.volume = music
             log("levels: static=%.2f music=%.2f (loading=$loading heard=$heard playing=$playing needle=%.2f)".format(java.util.Locale.US, hiss, music, needle))
         }
 
@@ -1002,6 +1278,21 @@ class Fm(private val app: AppContainer) {
         private const val REJOIN_MS = 5_000L
         /** How often the station's plan is read again while tuned in (ticks of a second). */
         private const val READ_EVERY = 20
+        /** How often the server's clock is read again while tuned in (ticks of a second). */
+        private const val CLOCK_EVERY = 300
+        /** Readings of the server's clock taken back to back, and how long tuning in waits for them (ms). */
+        private const val CLOCK_SAMPLES = 5
+        private const val CLOCK_WAIT_MS = 1_500L
+        /** A song's place on the clock is judged this often (ms), and not again this soon after a jump. */
+        private const val JUDGE_MS = 10_000L
+        /** A song is put right on the clock at most this often. */
+        private const val NUDGES = 3
+        /** After a song is put right, its moment of buffering is not taken for the station coming in (ms). */
+        private const val NUDGE_QUIET_MS = 2_000L
+        /** An over item is got ready this long (ms) before it starts. */
+        private const val OVER_AHEAD_MS = 15_000L
+        /** The station's level under an over item is set this often (ms) while it fades. */
+        private const val DUCK_STEP_MS = 40L
         /** The needle rests this long on a station before the server is asked for it. */
         private const val REST_MS = 300L
         /** A station that has been left is stopped once its music has faded. */

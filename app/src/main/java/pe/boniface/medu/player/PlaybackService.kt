@@ -69,6 +69,7 @@ class PlaybackService : MediaSessionService() {
      */
     private var queueLibrary: String? = null
     private var static: StaticPlayer? = null
+    private var overPlayer: ExoPlayer? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -117,9 +118,20 @@ class PlaybackService : MediaSessionService() {
         // MĒDU FM: the station's clock, the dial and the static between stations.
         val noise = StaticPlayer(log = pe.boniface.medu.BuildConfig.DEBUG)
         static = noise
-        app.fm.attach(player, noise)
-        main.launch { app.preferredOutput.collect { noise.setDevice(it) } }
+        // What the studio plays over a station: a player of its own, heard only while the station
+        // plays (which holds the audio focus), so none of its own, no session and no reports.
+        val over = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(cached, extractors))
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                /* handleAudioFocus = */ false,
+            )
+            .build()
+        overPlayer = over
+        app.fm.attach(player, noise, over)
+        main.launch { app.preferredOutput.collect { noise.setDevice(it); over.setPreferredAudioDevice(it) } }
         main.launch { app.fm.music.collect { reporter?.applyGain() } }
+        main.launch { app.fm.duck.collect { reporter?.applyGain() } }
         player.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!playWhenReady) pausedLocally()
@@ -385,6 +397,8 @@ class PlaybackService : MediaSessionService() {
         }
         static?.close()
         static = null
+        overPlayer?.release()
+        overPlayer = null
         session = null
         io.cancel()
         main.cancel()
@@ -493,11 +507,11 @@ class PlaybackService : MediaSessionService() {
             saveSoon(player)
         }
 
-        /** The loudness level, times how far FM turns the music up under its static. */
+        /** The loudness level, times how far FM turns the music up under its static, times how far it is turned down under an over item. */
         fun applyGain() {
             val gain = current?.gainDb
             val level = if (app.store.settings.value.normalize && gain != null) 10f.pow(gain / 20f).coerceIn(0.05f, 1f) else 1f
-            player.volume = level * app.fm.music.value
+            player.volume = level * app.fm.music.value * app.fm.duck.value
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
