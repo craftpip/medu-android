@@ -124,6 +124,15 @@ class PlaybackService : MediaSessionService() {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!playWhenReady) pausedLocally()
             }
+
+            // Playing here means meant to play here: a song buffering, or the gap while the
+            // next station comes in, is still this phone playing, so it never starts following
+            // whichever device the server calls active in that moment.
+            override fun onEvents(player: Player, events: Player.Events) {
+                val meant = player.playWhenReady && player.mediaItemCount > 0 &&
+                    (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
+                app.player.setLocalPlaying(meant)
+            }
         })
         // MĒDU Party: other devices can see and control this phone while the service runs.
         val link = RemoteLink(this, app, player, main) { reporter?.requestReport() }
@@ -492,8 +501,6 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            // The UI's controller sees the stand-in player while following; tell it about this phone's own.
-            app.player.setLocalPlaying(isPlaying)
             val t = current ?: player.currentMediaItem?.let(PlayerConnection::trackOf)?.also { current = it }
             lastPos = player.currentPosition
             saveSoon(player)

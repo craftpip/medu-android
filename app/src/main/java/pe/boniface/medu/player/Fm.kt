@@ -132,6 +132,10 @@ class Fm(private val app: AppContainer) {
     private var foreground = false
     /** A station is being tuned in (since this elapsed ms): static covers the wait. */
     private var tuning: Long? = null
+        set(v) {
+            field = v
+            app.player.setFmTuning(v != null)
+        }
     /** The station asked for is on the player: hearing it ends the tuning. */
     private var applied = false
     private var touched = 0L

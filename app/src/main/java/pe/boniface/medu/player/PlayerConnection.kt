@@ -663,8 +663,24 @@ class PlayerConnection(private val context: Context, private val app: AppContain
         return true
     }
 
-    /** This phone's ExoPlayer is playing (from [PlaybackService]; true even while the session shows another device). */
-    fun setLocalPlaying(on: Boolean) = connect.localPlaying(on)
+    private var playerMeant = false
+    private var fmTuning = false
+
+    /**
+     * This phone's ExoPlayer is meant to be playing (from [PlaybackService]; true while it
+     * buffers, and even while the session shows another device).
+     */
+    fun setLocalPlaying(on: Boolean) {
+        playerMeant = on
+        connect.localPlaying(playerMeant || fmTuning)
+    }
+
+    /** A station is being tuned in here: that is playing here too, before its song is on the player. */
+    fun setFmTuning(on: Boolean) {
+        if (fmTuning == on) return
+        fmTuning = on
+        connect.localPlaying(playerMeant || fmTuning)
+    }
 
     private fun publish() {
         val c = controller ?: return

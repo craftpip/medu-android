@@ -335,8 +335,9 @@ class RemoteLink(
             "PlayPause" -> if (player.isPlaying) player.pause() else resume()
             "Pause" -> player.pause()
             "Unpause" -> resume()
-            "NextTrack" -> player.seekToNext()
-            "PreviousTrack" -> player.seekToPrevious()
+            // On a station, Next and Previous from another device go up and down the dial, as here.
+            "NextTrack" -> if (app.fm.skipsStations()) app.fm.scan(true) else player.seekToNext()
+            "PreviousTrack" -> if (app.fm.skipsStations()) app.fm.scan(false) else player.seekToPrevious()
             "Seek" -> cmd.seekMs?.let(player::seekTo)
             "Stop" -> {
                 // The music moved to another device: stop here, keeping the queue to continue later.
