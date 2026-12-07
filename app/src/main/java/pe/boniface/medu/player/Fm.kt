@@ -57,6 +57,8 @@ import pe.boniface.medu.data.overEnd
 import pe.boniface.medu.data.overOffset
 import pe.boniface.medu.data.DUCK_UP_MS
 import pe.boniface.medu.data.NUDGE
+import pe.boniface.medu.data.Fade
+import pe.boniface.medu.data.stationCross
 import kotlin.math.abs
 
 /** A station's mark on the dial. */
@@ -117,6 +119,19 @@ class Fm(private val app: AppContainer) {
         var again = false
         /** What the studio plays over the station, as last read. */
         var over: List<Over> = emptyList()
+        /** How each item comes in over the one before, by when it starts (server ms); none listed = plainly. */
+        val fades = HashMap<Long, Fade>()
+
+        /** Note the fades in a plan as read. */
+        fun fadesFrom(onAir: List<pe.boniface.medu.data.OnAir>) {
+            val from = onAir.firstOrNull()?.start ?: return
+            // Those long gone are let go.
+            fades.keys.removeAll { it < from - 3_600_000 }
+            for (o in onAir) if (o.fade != null) fades[o.start] = o.fade else fades.remove(o.start)
+        }
+
+        /** How the item after queue position [i] comes in over it, or null. */
+        fun fadeAfter(i: Int): Fade? = starts.getOrNull(i + 1)?.let { fades[it] }
         /** The queue position last seen, when its place was last judged or set (elapsed ms), and how often it was put right. */
         var item = -1
         var judged = 0L
@@ -435,7 +450,10 @@ class Fm(private val app: AppContainer) {
             station.id, fmLabel(station), offset, onAir.mapTo(ArrayList()) { it.first.track.id }, onAir.mapTo(ArrayList()) { it.first.start },
             TunedStation(station.id, station.name, station.frequency),
             onAir.mapTo(ArrayList()) { it.first.seconds },
-        ).also { it.over = station.over }
+        ).also {
+            it.over = station.over
+            it.fadesFrom(station.onAir)
+        }
         p.repeatMode = Player.REPEAT_MODE_OFF
         p.setMediaItems(onAir.map { it.second }, 0, (at * 1000).toLong())
         p.prepare()
@@ -640,8 +658,12 @@ class Fm(private val app: AppContainer) {
             l.judged = clock
             l.nudges = 0
         }
-        if (heard && left > 0 && cutShort(length, duration) && position >= length) {
-            log("cut short in the studio at ${"%.1f".format(java.util.Locale.US, length)} s: on to the next")
+        // With the next coming in over its end, the rest of the file is only a tail to fade under it
+        // (played by the crossfade): this item's time is up when its slot is. Moving on is the
+        // crossfade's to do, on the dot; this is in case it didn't.
+        val fadesNext = l.fadeAfter(i) != null
+        if (heard && left > 0 && (cutShort(length, duration) || fadesNext) && position >= length + if (fadesNext) HANDOVER_SLACK else 0.0) {
+            log("${if (fadesNext) "its slot is over" else "cut short in the studio"} at ${"%.1f".format(java.util.Locale.US, length)} s: on to the next")
             l.judged = clock
             p.seekTo(i + 1, 0L)
         } else if (catchUp != null) {
@@ -710,6 +732,7 @@ class Fm(private val app: AppContainer) {
             if (live !== l || station == null) return@launch readAgain(l)
             // What the studio plays over it changes nothing of what plays here.
             l.over = station.over
+            l.fadesFrom(station.onAir)
             overCheck()
             readAgain(l)
             val i = p.currentMediaItemIndex
@@ -738,6 +761,26 @@ class Fm(private val app: AppContainer) {
         }
     }
 
+    /**
+     * While a station is live, how the item playing on [p] gives way to the next: the position of
+     * the next in the queue, where (ms into this one) it comes in, and how. Only by what the
+     * station's server says: the listener's crossfade setting never applies to a station. Null
+     * for a plain change, or when not on a station.
+     */
+    fun crossHere(p: Player): Triple<Int, Long, Fade>? {
+        val l = live?.takeIf { it.starts.isNotEmpty() && !lost } ?: return null
+        val i = p.currentMediaItemIndex
+        if (i < 0 || i + 1 >= p.mediaItemCount || p.getMediaItemAt(i).mediaId != l.ids.getOrNull(i)) return null
+        val length = l.lengths.getOrNull(i) ?: return null
+        val (at, fade) = stationCross(length, p.duration.takeIf { it > 0 } ?: 0L, l.fadeAfter(i)) ?: return null
+        return Triple(i + 1, at, fade)
+    }
+
+    /** The station's next item was just moved to by the crossfade: the moment it may buffer is not the station coming in. */
+    fun handedOver() {
+        nudged = SystemClock.elapsedRealtime()
+    }
+
     /** A tune request came during a read: the plan is read again now. */
     private fun readAgain(l: Live) {
         if (!l.again) return
@@ -755,6 +798,7 @@ class Fm(private val app: AppContainer) {
             // Tuned elsewhere (or off) while we waited.
             if (live !== l || station == null) return@launch readAgain(l)
             l.over = station.over
+            l.fadesFrom(station.onAir)
             overCheck()
             readAgain(l)
             val last = l.starts.lastOrNull() ?: Long.MIN_VALUE
@@ -1289,6 +1333,8 @@ class Fm(private val app: AppContainer) {
         private const val NUDGES = 3
         /** After a song is put right, its moment of buffering is not taken for the station coming in (ms). */
         private const val NUDGE_QUIET_MS = 2_000L
+        /** The crossfade moves a station on at its slot's end; failing that, this long after it (seconds). */
+        private const val HANDOVER_SLACK = 0.5
         /** An over item is got ready this long (ms) before it starts. */
         private const val OVER_AHEAD_MS = 15_000L
         /** The station's level under an over item is set this often (ms) while it fades. */

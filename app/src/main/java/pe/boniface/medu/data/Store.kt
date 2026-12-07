@@ -24,6 +24,8 @@ data class Settings(
     val libraryName: String? = null,
     /** Turn loud tracks down using the server's loudness analysis. */
     val normalize: Boolean = true,
+    /** Seconds the next track overlaps the end of the one before (0 = off, up to [CROSSFADE_MAX]). Not on FM, whose server decides. */
+    val crossfade: Int = 0,
     /** Home sections in the chosen order, with whether each is shown. */
     val home: List<HomeSection> = defaultHome(),
     /** Per playlist: true = newest entries first (reversed), false = the server's order. Unset = descending. */

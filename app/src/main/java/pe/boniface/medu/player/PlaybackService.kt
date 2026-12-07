@@ -70,6 +70,8 @@ class PlaybackService : MediaSessionService() {
     private var queueLibrary: String? = null
     private var static: StaticPlayer? = null
     private var overPlayer: ExoPlayer? = null
+    private var tailPlayer: ExoPlayer? = null
+    private var crossfader: Crossfader? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -129,7 +131,23 @@ class PlaybackService : MediaSessionService() {
             .build()
         overPlayer = over
         app.fm.attach(player, noise, over)
-        main.launch { app.preferredOutput.collect { noise.setDevice(it); over.setPreferredAudioDevice(it) } }
+        // Crossfade: the tail of the item left behind plays on here, fading out, as the next comes in.
+        // Same terms as the over player: heard only alongside the main one.
+        val tail = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(cached, extractors))
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                /* handleAudioFocus = */ false,
+            )
+            .build()
+        tailPlayer = tail
+        crossfader = Crossfader(
+            player, tail, app, main,
+            levelOf = { item -> normalLevel(item?.let(PlayerConnection::trackOf)) },
+            outer = { app.fm.music.value * app.fm.duck.value },
+            onLevel = { reporter?.applyGain() },
+        )
+        main.launch { app.preferredOutput.collect { noise.setDevice(it); over.setPreferredAudioDevice(it); tail.setPreferredAudioDevice(it) } }
         main.launch { app.fm.music.collect { reporter?.applyGain() } }
         main.launch { app.fm.duck.collect { reporter?.applyGain() } }
         player.addListener(object : Player.Listener {
@@ -399,10 +417,20 @@ class PlaybackService : MediaSessionService() {
         static = null
         overPlayer?.release()
         overPlayer = null
+        crossfader?.release()
+        crossfader = null
+        tailPlayer?.release()
+        tailPlayer = null
         session = null
         io.cancel()
         main.cancel()
         super.onDestroy()
+    }
+
+    /** [t]'s own level: its normalization gain, when that is on and the server measured it. */
+    private fun normalLevel(t: Track?): Float {
+        val gain = t?.gainDb
+        return if (app.store.settings.value.normalize && gain != null) 10f.pow(gain / 20f).coerceIn(0.05f, 1f) else 1f
     }
 
     private fun save(player: Player) {
@@ -507,11 +535,12 @@ class PlaybackService : MediaSessionService() {
             saveSoon(player)
         }
 
-        /** The loudness level, times how far FM turns the music up under its static, times how far it is turned down under an over item. */
+        /**
+         * The loudness level, times how far FM turns the music up under its static, times how far
+         * it is turned down under an over item, times how far it has come in over a crossfade.
+         */
         fun applyGain() {
-            val gain = current?.gainDb
-            val level = if (app.store.settings.value.normalize && gain != null) 10f.pow(gain / 20f).coerceIn(0.05f, 1f) else 1f
-            player.volume = level * app.fm.music.value * app.fm.duck.value
+            player.volume = normalLevel(current) * app.fm.music.value * app.fm.duck.value * (crossfader?.incoming ?: 1f)
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {

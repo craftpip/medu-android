@@ -224,6 +224,23 @@ class FmTest {
     }
 
     @Test
+    fun howEachItemComesInIsRead() {
+        fun item(id: String, start: Long, extra: String = "") =
+            """{"item": {"Id": "$id", "Name": "$id", "Type": "Audio"}, "start": $start, "seconds": 100.0$extra}"""
+        val json = """
+            {"id": "st1", "name": "Midnight", "now": ${item("a", 0)},
+             "next": [${item("b", 100000, ", \"fade\": 4.5")}, ${item("c", 200000, ", \"fade\": 2, \"cut_in\": true")},
+                      ${item("d", 300000, ", \"fade\": 6, \"under\": 0.2")}, ${item("e", 400000, ", \"fade\": 0, \"cut_in\": true")},
+                      ${item("f", 500000, ", \"fade\": 3, \"under\": 1.5, \"cut_in\": true")}]}
+        """
+        val s = Net.json.decodeFromString<FmWire>(json).toStation { Track(id = it.id, title = it.name) }
+        assertEquals(
+            listOf(null, Fade(4.5), Fade(2.0, cutIn = true), Fade(6.0, under = 0.2f), null, Fade(3.0, under = 1f)),
+            s.onAir.map { it.fade },
+        )
+    }
+
+    @Test
     fun whatIsPlayedOverAStationIsRead() {
         val json = """
             {"id": "st1", "name": "Midnight",

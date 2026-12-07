@@ -1,5 +1,6 @@
 package pe.boniface.medu.ui
 
+import pe.boniface.medu.data.CROSSFADE_MAX
 import pe.boniface.medu.data.humanSize
 import pe.boniface.medu.data.libraryChoices
 import pe.boniface.medu.data.sameLibrary
@@ -115,6 +116,13 @@ fun SettingsScreen() {
                 Toggle("Gain Normalization", "Turns loud tracks down using the loudness your server measured.", s.normalize) { v ->
                     app.store.update { it.copy(normalize = v) }
                 }
+                Label(if (s.crossfade <= 0) "Crossfade: Off" else "Crossfade: ${s.crossfade} s")
+                androidx.compose.material3.Slider(
+                    s.crossfade.toFloat(), { v -> app.store.update { it.copy(crossfade = Math.round(v).coerceIn(0, CROSSFADE_MAX)) } },
+                    valueRange = 0f..CROSSFADE_MAX.toFloat(), steps = CROSSFADE_MAX - 1,
+                    colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = C.p.accent, activeTrackColor = C.p.accent, inactiveTrackColor = C.p.track),
+                    modifier = Modifier.padding(horizontal = Gutter),
+                )
             }
 
             Group("Devices", "Control music on your other devices from the Devices button in the player, and let them control this phone while MĒDU plays.") {

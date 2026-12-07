@@ -34,9 +34,10 @@ const val REWIND = 4.0
 
 /**
  * A song on a station's clock: it starts at [start] (server ms) and is on air for [seconds],
- * less than the song when the studio cut it short.
+ * less than the song when the studio cut it short. With a [fade], it comes in over the end of
+ * the one before, which plays on that much past its time on air.
  */
-data class OnAir(val track: Track, val start: Long, val seconds: Double)
+data class OnAir(val track: Track, val start: Long, val seconds: Double, val fade: Fade? = null)
 
 /** On air for [seconds] of a song [duration] seconds long: cut short in the studio, it ends when the clock says, not when the song does. */
 fun cutShort(seconds: Double, duration: Double): Boolean = seconds < duration - DRIFT
@@ -63,7 +64,17 @@ data class FmStation(
 data class Over(val id: String, val start: Long, val seconds: Double, val duck: Float, val name: String = "")
 
 @Serializable
-internal data class OnAirWire(val item: JfItem, val start: Long = 0, val seconds: Double = 0.0)
+internal data class OnAirWire(
+    val item: JfItem, val start: Long = 0, val seconds: Double = 0.0,
+    val fade: Double = 0.0,
+    @SerialName("cut_in") val cutIn: Boolean = false,
+    val under: Double? = null,
+) {
+    /** How it comes in over the item before; null to follow it plainly. */
+    fun fade(): Fade? = fade.takeIf { it > 0 && it.isFinite() }?.let {
+        Fade(it, cutIn = cutIn && under == null, under = under?.toFloat()?.coerceIn(0f, 1f))
+    }
+}
 
 @Serializable
 internal data class OverWire(val id: String = "", val start: Long = 0, val seconds: Double = 0.0, val duck: Double = 1.0, val name: String = "")
@@ -86,7 +97,7 @@ internal data class FmListWire(val stations: List<FmWire> = emptyList())
 
 internal fun FmWire.toStation(track: (JfItem) -> Track) = FmStation(
     id = id, name = name, frequency = frequency, description = description,
-    onAir = (listOf(now) + next).map { OnAir(track(it.item), it.start, it.seconds) },
+    onAir = (listOf(now) + next).map { OnAir(track(it.item), it.start, it.seconds, it.fade()) },
     serverTime = serverTime,
     over = over.filter { it.id.isNotEmpty() && it.seconds > 0 }
         .map { Over(it.id, it.start, it.seconds, it.duck.toFloat().coerceIn(0f, 1f), it.name) },
