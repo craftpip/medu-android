@@ -136,6 +136,7 @@ class Fm(private val app: AppContainer) {
         var item = -1
         var judged = 0L
         var nudges = 0
+        var resumed = false
         /**
          * How far behind the clock (seconds; below 0, ahead) the song at this queue position is
          * let play, so that it was heard from its start (see [lagAtStart]).
@@ -620,7 +621,15 @@ class Fm(private val app: AppContainer) {
         val i = p.currentMediaItemIndex
         val at = l.starts.getOrNull(i)?.let { positionIn(it, now() + l.offset) }
         val length = songSeconds(p)
-        if (p.playbackState != Player.STATE_IDLE && at != null && at >= 0 && at < length - 5) return false
+        if (p.playbackState != Player.STATE_IDLE && at != null && at >= 0 && at < length - 5) {
+            // Straight to where the station has got to, before a sound is heard: played on from
+            // where it was paused, it would be moved a few seconds later, which is heard as a skip.
+            p.seekTo((at * 1000).toLong())
+            l.lag = null
+            l.resumed = true
+            l.judged = SystemClock.elapsedRealtime()
+            return false
+        }
         tune(l.id)
         return true
     }
@@ -645,7 +654,10 @@ class Fm(private val app: AppContainer) {
         // How far behind the clock this song plays: settled once, as it is first heard.
         val lag = l.lag?.takeIf { it.first == i }?.second ?: if (expected != null && heard) {
             // From its start (a song begun part way in, on tuning in, keeps to the clock).
-            (if (position < 2.0) lagAtStart(expected - position, duration) ?: 0.0 else 0.0).also { l.lag = i to it }
+            // Resumed: the moment it took to sound again is kept, not made up with another jump.
+            val late = expected - position
+            (if (l.resumed) late.takeIf { abs(it) < RESUME_LAG } ?: 0.0
+            else if (position < 2.0) lagAtStart(late, duration) ?: 0.0 else 0.0).also { l.lag = i to it; l.resumed = false }
         } else 0.0
         // Only within the song: a song that ended early leaves a gap, waited out by playing the next early.
         val catchUp = expected?.let { it - lag }?.takeIf { heard && it >= 0 && it < duration - 2 && abs(it - position) > DRIFT }
@@ -1331,6 +1343,8 @@ class Fm(private val app: AppContainer) {
         private const val JUDGE_MS = 10_000L
         /** A song is put right on the clock at most this often. */
         private const val NUDGES = 3
+        /** Resumed this little (seconds) off the clock, a song plays on as it is. */
+        private const val RESUME_LAG = 1.5
         /** After a song is put right, its moment of buffering is not taken for the station coming in (ms). */
         private const val NUDGE_QUIET_MS = 2_000L
         /** The crossfade moves a station on at its slot's end; failing that, this long after it (seconds). */
