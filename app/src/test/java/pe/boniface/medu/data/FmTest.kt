@@ -1,22 +1,74 @@
 package pe.boniface.medu.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class FmTest {
     private fun song(id: String, start: Long, seconds: Double) = OnAir(Track(id = id, title = id), start, seconds)
+    private fun cut(id: String, start: Long, seconds: Double, length: Double) =
+        OnAir(Track(id = id, title = id, durationMs = (length * 1000).toLong()), start, seconds)
     private fun station(id: String, name: String, frequency: String = "") = FmStation(id, name, frequency)
 
     @Test
     fun tuningInStartsPartWayThroughTheSongOnAir() {
         val onAir = listOf(song("a", 10_000, 200.0), song("b", 210_000, 180.0))
         assertEquals(0 to 60.0, tunePlan(onAir, 70_000))
-        // Its last second: the next song instead, from its start.
+        // Its last seconds: the next song instead, from its start, so it is heard whole.
+        assertEquals(1 to 0.0, tunePlan(onAir, 205_000))
         assertEquals(1 to 0.0, tunePlan(onAir, 209_500))
+        // The last song known plays out what it has left.
+        assertEquals(1 to 175.0, tunePlan(onAir, 385_000))
         assertNull(tunePlan(onAir, 400_000))
         // A song still to come (one this listener can't play came first) starts from its beginning.
         assertEquals(0 to 0.0, tunePlan(onAir, 5_000))
+    }
+
+    @Test
+    fun tuningInToAStudioChangePlaysTheNewItemFromItsStart() {
+        // The song on air was cut short to end 4 s from the change (the server's notice), and an
+        // ad put after it: the tune request arrives a second later.
+        val onAir = listOf(cut("song", 0, 64.0, 240.0), song("ad", 64_000, 20.0), song("next", 84_000, 200.0))
+        assertEquals(1 to 0.0, tunePlan(onAir, 61_000))
+        // Arriving late, once the ad has begun: still from its start.
+        assertEquals(1 to 0.0, tunePlan(onAir, 66_500))
+        // Well into it: where the clock says.
+        assertEquals(1 to 10.0, tunePlan(onAir, 74_000))
+    }
+
+    @Test
+    fun aShortItemJustBegunIsNotPassedOver() {
+        // A 6 s jingle one second in: from its start, though it has less than LEAD left.
+        val onAir = listOf(song("jingle", 0, 6.0), song("song", 6_000, 200.0))
+        assertEquals(0 to 0.0, tunePlan(onAir, 1_000))
+        // Nearly over: the song instead.
+        assertEquals(1 to 0.0, tunePlan(onAir, 5_000))
+    }
+
+    @Test
+    fun aSpokenItemThatComesOnLateIsHeardFromItsStart() {
+        // An ad 3.5 s late (the old 3 s tolerance cut its first words).
+        assertEquals(3.5, lagAtStart(3.5, 20.0))
+        assertEquals(LATE_OK, lagAtStart(LATE_OK, 45.0))
+        // Far too late: it keeps to the clock.
+        assertNull(lagAtStart(LATE_OK + 1.0, 20.0))
+        // A song makes up a lag of more than DRIFT by starting that far in.
+        assertEquals(2.0, lagAtStart(2.0, 200.0))
+        assertNull(lagAtStart(3.5, 200.0))
+        // Early (the previous song was shorter than listed): never back to replay the opening.
+        assertEquals(-5.0, lagAtStart(-5.0, 200.0))
+        assertNull(lagAtStart(-LATE_OK - 1.0, 20.0))
+    }
+
+    @Test
+    fun aSongIsCutShortOnlyWhenItsTimeOnAirIsWellShortOfIt() {
+        assertTrue(cutShort(64.0, 240.0))
+        // A song's listed length and its file differ by a moment: not cut.
+        assertFalse(cutShort(239.0, 240.0))
+        // Length unknown: never cut.
+        assertFalse(cutShort(20.0, 0.0))
     }
 
     @Test

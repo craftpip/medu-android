@@ -40,6 +40,29 @@ class FmQueueTest {
     }
 
     @Test
+    fun leavingAStationIsHeardAsTheSongStopping() {
+        // Stopped from elsewhere, or moved to another device: the player tells its listeners the
+        // song went (the playback reporter sends Stopped for it), so the server doesn't go on
+        // showing this phone as playing.
+        val p = ExoPlayer.Builder(ApplicationProvider.getApplicationContext()).build()
+        try {
+            p.setMediaItems(listOf(aired("a"), aired("b")), 0, 30_000)
+            p.prepare()
+            val went = ArrayList<String?>()
+            p.addListener(object : androidx.media3.common.Player.Listener {
+                override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                    went += mediaItem?.mediaId
+                }
+            })
+            Fm.removeStationSongs(p)
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            assertEquals(listOf<String?>(null), went)
+        } finally {
+            p.release()
+        }
+    }
+
+    @Test
     fun whatElseIsQueuedStaysInOrder() {
         val p = ExoPlayer.Builder(ApplicationProvider.getApplicationContext()).build()
         try {

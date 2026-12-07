@@ -29,7 +29,10 @@ import pe.boniface.medu.data.TunedStation
 import pe.boniface.medu.data.LOCK
 import pe.boniface.medu.data.bandPlace
 import pe.boniface.medu.data.byDial
+import pe.boniface.medu.data.DRIFT
 import pe.boniface.medu.data.clockOffset
+import pe.boniface.medu.data.cutShort
+import pe.boniface.medu.data.lagAtStart
 import pe.boniface.medu.data.fmLabel
 import pe.boniface.medu.data.home
 import pe.boniface.medu.data.mix
@@ -90,8 +93,15 @@ class Fm(private val app: AppContainer) {
         val id: String, val name: String, val offset: Long, val ids: MutableList<String>, val starts: MutableList<Long>,
         /** The station as playback reports name it to other devices. */
         val tag: TunedStation,
+        /** How long each is on air (seconds): less than the song when the studio cut it short. */
+        val lengths: MutableList<Double> = ArrayList(),
     ) {
         var fetching = false
+        /**
+         * How far behind the clock (seconds; below 0, ahead) the song at this queue position is
+         * let play, so that it was heard from its start (see [lagAtStart]).
+         */
+        var lag: Pair<Int, Double>? = null
     }
 
     private var live: Live? = null
@@ -325,6 +335,7 @@ class Fm(private val app: AppContainer) {
         live = Live(
             station.id, fmLabel(station), offset, onAir.mapTo(ArrayList()) { it.first.track.id }, onAir.mapTo(ArrayList()) { it.first.start },
             TunedStation(station.id, station.name, station.frequency),
+            onAir.mapTo(ArrayList()) { it.first.seconds },
         )
         p.repeatMode = Player.REPEAT_MODE_OFF
         p.setMediaItems(onAir.map { it.second }, 0, (at * 1000).toLong())
@@ -463,11 +474,24 @@ class Fm(private val app: AppContainer) {
         val left = p.mediaItemCount - (i + 1)
         val expected = l.starts.getOrNull(i)?.let { positionIn(it, now() + l.offset) }
         val position = p.currentPosition / 1000.0
-        // Not while the song is still on its way: a seek then would cut the loading short. Only
-        // within the song: a song that ended early leaves a gap, waited out by playing the next early.
-        if (expected != null && heard() && expected >= 0 && expected < songSeconds(p) - 2 && abs(expected - position) > DRIFT) {
-            log("off the clock by ${"%.1f".format(java.util.Locale.US, expected - position)} s: catching up")
-            p.seekTo((expected * 1000).toLong())
+        val duration = songSeconds(p)
+        // Not while the song is still on its way: a seek then would cut the loading short.
+        val heard = heard()
+        // How far behind the clock this song plays: settled once, as it is first heard.
+        val lag = l.lag?.takeIf { it.first == i }?.second ?: if (expected != null && heard) {
+            // From its start (a song begun part way in, on tuning in, keeps to the clock).
+            (if (position < 2.0) lagAtStart(expected - position, duration) ?: 0.0 else 0.0).also { l.lag = i to it }
+        } else 0.0
+        // Only within the song: a song that ended early leaves a gap, waited out by playing the next early.
+        val catchUp = expected?.let { it - lag }?.takeIf { heard && it >= 0 && it < duration - 2 && abs(it - position) > DRIFT }
+        // Cut short in the studio: on to the next when its time on air is up.
+        val length = l.lengths.getOrNull(i) ?: duration
+        if (heard && left > 0 && cutShort(length, duration) && position >= length) {
+            log("cut short in the studio at ${"%.1f".format(java.util.Locale.US, length)} s: on to the next")
+            p.seekTo(i + 1, 0L)
+        } else if (catchUp != null) {
+            log("off the clock by ${"%.1f".format(java.util.Locale.US, catchUp - position)} s: catching up")
+            p.seekTo((catchUp * 1000).toLong())
         }
         if (left <= LOW_WATER) fetch(l)
     }
@@ -487,6 +511,7 @@ class Fm(private val app: AppContainer) {
             val p = player ?: return@launch
             l.ids += fresh.map { it.first.track.id }
             l.starts += fresh.map { it.first.start }
+            l.lengths += fresh.map { it.first.seconds }
             p.addMediaItems(fresh.map { it.second })
             log("topped up with ${fresh.size} songs")
         }
@@ -866,8 +891,6 @@ class Fm(private val app: AppContainer) {
 
         /** Ask the station for more songs once this few are left after the current one. */
         private const val LOW_WATER = 2
-        /** Off the station's clock by more than this (seconds): catch up. */
-        private const val DRIFT = 3.0
         /** The needle rests this long on a station before the server is asked for it. */
         private const val REST_MS = 300L
         /** A station that has been left is stopped once its music has faded. */

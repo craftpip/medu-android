@@ -9,8 +9,36 @@ import kotlinx.serialization.Serializable
  * as the desktop app (src/fm.rs).
  */
 
-/** A song on a station's clock: it starts at [start] (server ms) and lasts [seconds]. */
+/** Off the station's clock by more than this (seconds): catch up. */
+const val DRIFT = 3.0
+/**
+ * An item no longer than this (seconds) is spoken, or as good as: an ad, the news, a host's
+ * link, a jingle. Its first words are the point of it, so it is always heard from its start.
+ */
+const val SPOKEN = 90.0
+/**
+ * A spoken item that comes on up to this late (seconds) plays from its start all the same,
+ * this much behind the station's clock; the next song makes up for it. Later than this, or
+ * an item coming on this early, it just follows the clock.
+ */
+const val LATE_OK = 8.0
+/**
+ * Tuning in with this little (seconds) left of the item on air: the next one instead, from
+ * its start, a moment early. (The server gives a studio change a few seconds' notice, then
+ * asks everyone tuned in to tune in again.)
+ */
+const val LEAD = 6.0
+/** Tuning in to a spoken item this few seconds after it began: from its start. */
+const val REWIND = 4.0
+
+/**
+ * A song on a station's clock: it starts at [start] (server ms) and is on air for [seconds],
+ * less than the song when the studio cut it short.
+ */
 data class OnAir(val track: Track, val start: Long, val seconds: Double)
+
+/** On air for [seconds] of a song [duration] seconds long: cut short in the studio, it ends when the clock says, not when the song does. */
+fun cutShort(seconds: Double, duration: Double): Boolean = seconds < duration - DRIFT
 
 /** A station: what's on air now, then what follows, in order. */
 data class FmStation(
@@ -53,14 +81,31 @@ fun positionIn(start: Long, serverNow: Long): Double = (serverNow - start) / 100
 
 /**
  * What to play on tuning in: the index of the song on air now, and where to start it. A song
- * that has all but ended gives way to the next; null when nothing is left on air.
+ * that has all but ended gives way to the next, which then starts from its beginning, a moment
+ * early; a spoken item only just begun is heard from its start. Null when nothing is left on air.
  */
 fun tunePlan(onAir: List<OnAir>, serverNow: Long): Pair<Int, Double>? {
     for ((i, o) in onAir.withIndex()) {
         val at = positionIn(o.start, serverNow)
-        if (at < o.seconds - 1.0) return i to maxOf(at, 0.0)
+        val left = o.seconds - at
+        val cut = cutShort(o.seconds, o.track.durationMs / 1000.0)
+        val ending = left < 1.0 || (i < onAir.lastIndex && left < LEAD && (cut || at > REWIND))
+        if (ending) continue
+        return i to if (o.seconds <= SPOKEN && at <= REWIND) 0.0 else maxOf(at, 0.0)
     }
     return null
+}
+
+/**
+ * A song heard from its start [late] seconds after the clock has it start (below 0: early): the
+ * lag it plays on with, or null to catch up with the clock instead. A spoken item a few seconds
+ * late still starts at its beginning; a song more than [DRIFT] late starts that far in, which is
+ * how the lag left by a spoken item is made up. Starting early is let be: going back would play
+ * the opening twice.
+ */
+fun lagAtStart(late: Double, seconds: Double): Double? {
+    val most = if (seconds <= SPOKEN) LATE_OK else DRIFT
+    return late.takeIf { it in -LATE_OK..most }
 }
 
 /** Server clock minus this phone's: the server answered half way through the round trip, as near as we can tell. */
