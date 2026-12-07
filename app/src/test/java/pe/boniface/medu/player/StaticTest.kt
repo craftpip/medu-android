@@ -30,6 +30,22 @@ class StaticTest {
     }
 
     @Test
+    fun staticIsAsLoudWhereverTheNeedleIs() {
+        // Duller and sharper places along the band pass different shares of the noise: the
+        // static is still at its one loudness everywhere (it came out 4 dB quiet at some).
+        val rate = 48_000
+        for (i in 0..20) {
+            val place = i / 20f
+            val s = StaticNoise(rate)
+            s.tune(place, 0f)
+            // The hiss settles on the new place's sound first.
+            run(s, 1f, rate)
+            val db = 20 * log10(rms(run(s, 1f, rate)) / STATIC_RMS)
+            assertTrue("place $place: $db dB off the promised level", abs(db) < 1f)
+        }
+    }
+
+    @Test
     fun staticHasNoDcAndStaysFarInsideFullScale() {
         val x = run(StaticNoise(48_000), 1f, 48_000 * 4)
         val mean = x.sumOf { it.toDouble() } / x.size

@@ -46,6 +46,19 @@ class ConnectApiTest {
     }
 
     @Test
+    fun meduMovesAStationAsAStation() = runBlocking {
+        server.answer(mapOf(
+            "POST /backend/v1/devices/transfer" to { json("""{"from":"pc","to":"phone","item_id":"s1","station_id":"fm1","position_seconds":0.0,"queue_length":0}""") },
+            "POST /backend/v1/devices/command" to { json("", 204) },
+        ))
+        val api = MeduConnect(requests(server, medu = true))
+        assertEquals(pe.boniface.medu.data.Moved("fm1"), api.moveTo(device("phone"), device("pc")))
+        api.tune(device("pc"), "fm1")
+        val rs = server.drain()
+        assertEquals("""{"device_id":"pc","action":"tune","station_id":"fm1"}""", rs[1].body.readUtf8())
+    }
+
+    @Test
     fun meduQueue() = runBlocking {
         server.answer(mapOf("GET /backend/v1/devices/pc/queue" to {
             json("""{"device_id":"pc","index":1,"items":[{"Id":"a","Name":"A","Type":"Audio"},{"Id":"","Name":"gap"},{"Id":"b","Name":"B","Type":"Audio"}]}""")

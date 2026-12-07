@@ -262,6 +262,8 @@ class PlaybackService : MediaSessionService() {
         val saved = app.store.queue(queueLibrary)
         if (app.backend.value == null) return
         if (saved.tracks.isEmpty() || player.mediaItemCount > 0) return
+        // Still on the station that was live: its songs come back as the station's, never as ordinary songs.
+        if (saved.fm != null && app.fm.restore(player, saved.fm, saved.tracks, saved.index)) return
         val current = saved.tracks.getOrNull(saved.index)
         val pairs = saved.tracks.mapNotNull { t -> PlayerConnection.playable(app, t)?.let { t to it } }
         if (pairs.isEmpty()) return
@@ -382,9 +384,17 @@ class PlaybackService : MediaSessionService() {
 
     private fun save(player: Player) {
         if (app.backend.value == null) return
-        val tracks = (0 until player.mediaItemCount).mapNotNull { PlayerConnection.trackOf(player.getMediaItemAt(it)) }
-        app.store.saveQueue(queueLibrary, SavedQueue(tracks, player.currentMediaItemIndex.coerceAtLeast(0), player.currentPosition.coerceAtLeast(0), app.player.radioSnapshot()))
+        app.store.saveQueue(queueLibrary, snapshot(player))
     }
+
+    /**
+     * The queue to keep. While a station is live: its songs, marked as the station's. Otherwise
+     * a station's songs (left between stations) are never kept: they would come back as ordinary songs.
+     */
+    private fun snapshot(player: Player): SavedQueue = Fm.savedQueue(
+        (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }, player.currentMediaItemIndex, player.currentPosition,
+        app.fm.tuned, app.player.radioSnapshot(),
+    )
 
     private var saving: Job? = null
 
@@ -397,8 +407,7 @@ class PlaybackService : MediaSessionService() {
         saving?.cancel()
         saving = main.launch {
             delay(1500)
-            val tracks = (0 until player.mediaItemCount).mapNotNull { PlayerConnection.trackOf(player.getMediaItemAt(it)) }
-            val q = SavedQueue(tracks, player.currentMediaItemIndex.coerceAtLeast(0), player.currentPosition.coerceAtLeast(0), app.player.radioSnapshot())
+            val q = snapshot(player)
             val lib = queueLibrary
             io.launch { app.store.saveQueue(lib, q) }
         }

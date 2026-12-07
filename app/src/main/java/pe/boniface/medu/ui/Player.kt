@@ -54,6 +54,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -123,7 +124,7 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import pe.boniface.medu.ui.design.MiniLiveLabel
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
@@ -475,7 +476,7 @@ fun MiniPlayerContent(state: PlayerUi, positionMs: Long, actions: MiniActions, b
                 detectVerticalDragGestures(onDragEnd = { if (drag < -40) actions.open(); drag = 0f }) { _, dy -> drag += dy }
             },
     ) {
-        Row(Modifier.padding(top = Space.s, bottom = Space.s, end = Space.xs).height(miniBodyHeight()), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(top = Space.s, end = Space.xs).height(miniBodyHeight()), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 // Every item (the neighbours too) shows title and artist, so nothing swaps when a swipe lands.
                 MiniTrackPager(pagerState(state, fm), Modifier.fillMaxSize(), actions.next, actions.previousTrack) { tr, cur ->
@@ -509,28 +510,46 @@ fun MiniPlayerContent(state: PlayerUi, positionMs: Long, actions: MiniActions, b
                 Icon(Lu.next, "Next", tint = C.p.text, modifier = Modifier.size(24.dp))
             }
         }
-        if (fm.live || fm.meter) {
-            // The glowing live bar with "98.3 · LIVE", or the meter in its place: its line where the bar's is.
-            val mhz = animatedMhz(fm.mhz)
-            LiveOrMeter(fm, dial, lineY = 7.dp, height = 30.dp, dialActions, Modifier.padding(horizontal = Space.s), accent = C.p.accent) {
-                Box(Modifier.fillMaxSize()) {
-                    if (fm.live) LiveBar(fm.loading, state.isPlaying, Color.White.copy(alpha = 0.9f), C.p.accent, C.p.track, 2.dp, Modifier.padding(top = 6.dp))
-                    Text(
-                        if (fm.live) liveLabel(mhz) else "", color = C.p.textDim, style = Typo.labelSmall, maxLines = 1,
-                        modifier = Modifier.align(Alignment.TopEnd).padding(top = 11.dp).testTag("mini-live"),
-                    )
+        // The progress strip: the same height whatever plays, so a station never makes the mini
+        // player taller. Its line sits [MiniBarTop] down; the room above it is the body's margin.
+        Box(Modifier.fillMaxWidth().height(MiniStrip).testTag("mini-strip")) {
+            if (fm.live || fm.meter) {
+                // The glowing live bar with "98.3 · LIVE" at its end, or the meter in its place: its line where the bar's is.
+                val mhz = animatedMhz(fm.mhz)
+                LiveOrMeter(
+                    fm, dial, lineY = MiniBarTop + 1.dp, height = MiniStrip, dialActions, Modifier.padding(horizontal = Space.s),
+                    accent = C.p.accent, compact = true,
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(top = MiniBarTop).height(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (fm.live) LiveBar(fm.loading, state.isPlaying, Color.White.copy(alpha = 0.9f), C.p.accent, C.p.track, 2.dp, Modifier.weight(1f))
+                        else Spacer(Modifier.weight(1f))
+                        if (fm.live) {
+                            Spacer(Modifier.width(Space.s))
+                            // Centred on the bar's line, in the strip's own room: it adds no height.
+                            Text(
+                                liveLabel(mhz), color = C.p.textDim, style = MiniLiveLabel, maxLines = 1,
+                                modifier = Modifier.wrapContentHeight(unbounded = true).testTag("mini-live"),
+                            )
+                        }
+                    }
+                }
+            } else {
+                val frac = if (state.durationMs > 0) (positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
+                // Inset under the content, as Spotify draws it, rather than along the card's rounded edge.
+                Box(Modifier.padding(top = MiniBarTop).padding(horizontal = Space.s).fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp)).background(C.p.track).testTag("mini-progress")) {
+                    Box(Modifier.fillMaxWidth(frac).height(2.dp).background(C.p.accent))
                 }
             }
-        } else {
-            val frac = if (state.durationMs > 0) (positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
-            // Inset under the content, as Spotify draws it, rather than along the card's rounded edge.
-            Box(Modifier.padding(horizontal = Space.s).fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp)).background(C.p.track).testTag("mini-progress")) {
-                Box(Modifier.fillMaxWidth(frac).height(2.dp).background(C.p.accent))
-            }
-            Spacer(Modifier.height(Space.xs))
         }
     }
 }
+
+/** Where the mini player's bar lies in its strip: below the body's margin. */
+private val MiniBarTop = Space.s
+
+/** The mini player's progress strip: the body's margin, the bar, and a little room under it. */
+private val MiniStrip = Space.s + 2.dp + Space.xs
+
 
 @Composable
 private fun MiniTitle(text: String, modifier: Modifier = Modifier) = Text(

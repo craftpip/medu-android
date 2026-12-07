@@ -75,6 +75,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import pe.boniface.medu.MeduApp
 import pe.boniface.medu.app.AppContainer
+import pe.boniface.medu.data.planFmMove
 import pe.boniface.medu.data.Device
 import pe.boniface.medu.data.Media
 import pe.boniface.medu.data.MusicBackend
@@ -431,6 +432,11 @@ class Actions(
     fun pickDevice(d: Device, all: List<Device>, track: Track?) = act { b ->
         val following = player.target.value
         val active = all.firstOrNull { it.id == player.activeId.value }
+        if (track == null && !d.current && (d.online && d.controllable) && d.id != active?.id && d.id != following?.id) {
+            // A station moves as a station: the device it goes to tunes in itself, never gets its song.
+            val source = following?.let { f -> all.firstOrNull { it.id == f.id } } ?: if (player.local.track != null) all.firstOrNull { it.current } else active
+            planFmMove(source ?: all.firstOrNull { it.current }, d, app.fm.tuned)?.let { return@act fmMoves().run(it) }
+        }
         if (track != null) {
             if (!d.current && (!d.online || !d.controllable)) return@act toast("${d.name} can't be controlled")
             player.pinTo(d)
@@ -472,6 +478,8 @@ class Actions(
     /** "This phone · Play here": move what [from] plays (or played last) to this phone. */
     private suspend fun playHere(b: MusicBackend, all: List<Device>, from: Device?) {
         val me = all.firstOrNull { it.current }
+        // A device on a station: tune in here, where the station has got to (never its song from a seek bar).
+        if (me != null) planFmMove(from, me, null)?.let { return fmMoves().run(it) }
         player.pinTo(null)
         val resume = from?.playing ?: from?.resume
         if (from == null && player.local.track != null) {
@@ -488,6 +496,11 @@ class Actions(
             if (reachable) {
                 val before = app.remotePlayAt.value
                 val moved = player.transfer(me, from)
+                // The server moved a station (the source was on one): tune in here, never play its song.
+                moved.getOrNull()?.stationId?.let { id ->
+                    if (!app.fm.isOn(id)) app.fm.tuneIn(id)
+                    return
+                }
                 if (moved.isSuccess) {
                     // A 204 only means the server sent it; wait for it to land here.
                     val landed = kotlinx.coroutines.withTimeoutOrNull(5_000) { app.remotePlayAt.first { it > before } } != null
@@ -514,13 +527,24 @@ class Actions(
         toast("Playing on this phone")
     }
 
+    /** Moving a station between devices, with this app's effects. */
+    private fun fmMoves() = pe.boniface.medu.data.FmMoves(
+        tuneThere = { d, id -> player.tuneThere(d, id) },
+        pause = { d -> player.command(d, pe.boniface.medu.data.PartyAction.PAUSE) },
+        tuneHere = { id -> app.fm.tuneIn(id) },
+        leaveHere = { player.pauseLocal() },
+        follow = { d -> player.pinTo(d) },
+        liveHere = { app.fm.tuned?.id },
+        message = ::toast,
+    )
+
     /** Move what [d] last played to this phone ("Continue here", "Continue where you left off"). */
     fun continueHere(d: Device, all: List<Device>) = act { b ->
         if (d.current) {
             // This phone's own last queue: it is still here, paused.
             player.pinTo(null)
             if (player.local.track != null) { if (!player.local.isPlaying) player.toggle(); return@act }
-            d.resume?.let { player.play(listOf(it.track), positionMs = it.positionMs) }
+            d.resume?.let { r -> r.fm?.let { app.fm.tuneIn(it.id) } ?: player.play(listOf(r.track), positionMs = r.positionMs) }
             return@act
         }
         playHere(b, all, d)

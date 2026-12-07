@@ -342,6 +342,8 @@ class RemoteLink(
                 // The music moved to another device: stop here, keeping the queue to continue later.
                 val id = player.currentMediaItem?.mediaId
                 val pos = player.currentPosition
+                // A station moved away goes with its songs: none is left here to play as an ordinary song.
+                if (app.fm.isLive || player.currentMediaItem?.let(Fm::fromStation) == true) app.fm.stop()
                 player.pause()
                 player.stop()
                 val b = backend
@@ -351,6 +353,8 @@ class RemoteLink(
     }
 
     private fun resume() {
+        // A station goes back to what is on air (or, between stations, tunes in), as Play does here.
+        if (app.fm.resumes()) return
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
         if (player.playbackState == Player.STATE_ENDED) player.seekTo(player.currentMediaItemIndex, 0)
         player.play()

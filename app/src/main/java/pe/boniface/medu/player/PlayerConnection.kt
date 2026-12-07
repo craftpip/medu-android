@@ -221,6 +221,8 @@ class PlayerConnection(private val context: Context, private val app: AppContain
             val (ids, _) = playWindow(listOf(current.id) + upcomingAfter(current.id, tracks).map { it.id }, 0)
             return connect.play(PartyAction.PLAY, ids, 0, position())
         }
+        // On a station the song playing is the station's, not one to carry on as an ordinary song.
+        if (app.fm.isLive || onStationSong()) return play(tracks)
         app.fm.stop()
         stopRadio()
         original = null
@@ -242,6 +244,8 @@ class PlayerConnection(private val context: Context, private val app: AppContain
 
     private fun playNextLocal(all: List<Track>) = withController {
         val tracks = available(all).ifEmpty { return@withController }
+        // Leaving a station takes its songs out: the player starts afresh with these.
+        if (app.fm.isLive || onStationSong()) return@withController play(tracks)
         app.fm.stop()
         if (mediaItemCount == 0) return@withController play(tracks)
         addMediaItems(currentMediaItemIndex + 1, items(tracks))
@@ -255,6 +259,7 @@ class PlayerConnection(private val context: Context, private val app: AppContain
 
     private fun addToQueueLocal(all: List<Track>) = withController {
         val tracks = available(all).ifEmpty { return@withController }
+        if (app.fm.isLive || onStationSong()) return@withController play(tracks)
         app.fm.stop()
         if (mediaItemCount == 0) return@withController play(tracks)
         addMediaItems(items(tracks))
@@ -592,6 +597,8 @@ class PlayerConnection(private val context: Context, private val app: AppContain
      * service's ExoPlayer: while following, the controller reaches the other device's stand-in.
      */
     fun pauseLocal() {
+        // A station stops with its songs: nothing of it is left to play here as an ordinary song.
+        if (app.fm.isLive || onStationSong()) app.fm.stop()
         val p = app.localPlayer
         if (p != null) p.pause() else if (remote == null) withController { pause() }
     }
@@ -617,8 +624,14 @@ class PlayerConnection(private val context: Context, private val app: AppContain
     /** The transfer for the pick in [pinTo] failed: stop holding it. */
     fun transferFailed() = connect.transferFailed()
 
+    /** This phone's player holds a station's song (left between stations, or live). */
+    private fun onStationSong(): Boolean = app.localPlayer?.currentMediaItem?.let(Fm::fromStation) == true
+
     /** Move what [from] plays to [to], in order with the commands sent before. */
-    suspend fun transfer(to: Device, from: Device?): Result<Unit> = connect.transfer(to, from)
+    suspend fun transfer(to: Device, from: Device?): Result<pe.boniface.medu.data.Moved> = connect.transfer(to, from)
+
+    /** Ask [device] to tune in to MĒDU FM station [stationId], in order with the commands sent before. */
+    suspend fun tuneThere(device: Device, stationId: String): Result<Unit> = connect.tune(device, stationId)
 
     /** Forget an offline device. */
     suspend fun forget(device: Device): Result<Unit> = connect.forget(device)

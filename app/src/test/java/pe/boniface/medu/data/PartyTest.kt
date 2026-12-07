@@ -222,6 +222,27 @@ class PartyTest {
         val play = commandBody(pc, PartyAction.PLAY, null, null, listOf("a", "b"), 1)
         assertEquals("""{"device_id":"pc","action":"play","item_ids":["a","b"],"start_index":1}""", play.toString())
         assertEquals("""{"device_id":"pc","action":"volume","volume":100}""", commandBody(pc, PartyAction.VOLUME, null, 130, emptyList(), 0).toString())
+        // A station moves as a station: a tune command with its id, and no songs.
+        assertEquals(
+            """{"device_id":"pc","action":"tune","station_id":"fm1"}""",
+            commandBody(pc, PartyAction.TUNE, null, null, emptyList(), 0, stationId = "fm1").toString(),
+        )
+    }
+
+    @Test
+    fun parsesTheTuneRequestForADevice() {
+        val json = """{"devices":[
+          {"device_id":"phone","name":"Phone","online":true,"controllable":true,"current":true,"now_playing":null,
+           "tune":{"station_id":"fm1","request":"abc123","at":1765000000.5}},
+          {"device_id":"pc","name":"PC","online":true,"controllable":true,"now_playing":null,"tune":null},
+          {"device_id":"old","name":"Old","online":true,"controllable":true}
+        ]}"""
+        val list = parseDeviceList(json) { id, _ -> id }
+        assertEquals(TuneRequest("fm1", "abc123", 1765000000.5), list.me!!.tune)
+        assertNull(list.byId("pc")!!.tune)
+        assertNull(list.byId("old")!!.tune)
+        val pushed = parseDevicesMessage("""{"type":"devices",${json.trim().removePrefix("{")}""") { id, _ -> id }!!
+        assertEquals("abc123", pushed.me!!.tune!!.request)
     }
 
     @Test

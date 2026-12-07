@@ -70,7 +70,13 @@ data class SavedQueue(
     val index: Int = 0,
     val positionMs: Long = 0,
     val radio: SavedRadio? = null,
+    /** The MĒDU FM station [tracks] are from: after a restart the player is still on it, and Play tunes in afresh. */
+    val fm: SavedFm? = null,
 )
+
+/** A station, as a saved queue remembers it. */
+@Serializable
+data class SavedFm(val id: String, val name: String = "", val frequency: String = "")
 
 /** A radio session keeping a saved queue going: top-ups resume when it plays again. */
 @Serializable

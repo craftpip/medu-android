@@ -17,7 +17,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import pe.boniface.medu.BuildConfig
 import pe.boniface.medu.app.AppContainer
+import pe.boniface.medu.data.Band
 import pe.boniface.medu.data.CAPTURE
+import pe.boniface.medu.data.FM_BAND
+import pe.boniface.medu.data.SavedFm
+import pe.boniface.medu.data.bandFor
 import pe.boniface.medu.data.FULL
 import pe.boniface.medu.data.FmStation
 import pe.boniface.medu.data.Track
@@ -62,6 +66,9 @@ data class FmUi(
     val status: String = "",
     /** The dial can be moved (there are stations, and this phone plays them). */
     val ready: Boolean = false,
+    /** The dial's range (MHz): the FM band, or wider to take in every station's number. */
+    val low: Float = FM_BAND.lowMhz,
+    val high: Float = FM_BAND.highMhz,
 ) {
     val live: Boolean get() = liveId != null
 }
@@ -113,6 +120,8 @@ class Fm(private val app: AppContainer) {
     private var needle = 0f
     /** Each station's id and place (MHz), up the dial. */
     private var places: List<Pair<String, Float>> = emptyList()
+    /** The dial's range: the FM band, wider when a station's number is off it. */
+    private var band: Band = FM_BAND
     /** Stations the dial has asked for and not yet heard back about. */
     private val dialled = ArrayList<String>()
     /** The station under the needle couldn't be tuned in; not asked again until the needle moves off. */
@@ -136,11 +145,25 @@ class Fm(private val app: AppContainer) {
     private var retriedAt = 0L
     /** Set around this class's own pauses, which are not the listener pausing. */
     private var selfPausing = false
+    /** The station being asked for, while it is. */
+    private var tuningId: String? = null
+    /** Static covers a tune-in at least until then (elapsed ms), so it is heard however quickly the station comes in. */
+    private var holdUntil = 0L
+    /** Since when (elapsed ms) the live station has been heard, or null. */
+    private var heardAt: Long? = null
+    /** Server clock minus this phone's (ms), as last measured. */
+    private var skew = 0L
 
     val isLive: Boolean get() = live != null
 
     /** The station this phone is tuned to, for playback reports (so other devices show it as live); null when not. */
     val tuned: TunedStation? get() = live?.tag
+
+    /** This phone is on station [id], or is tuning in to it. */
+    fun isOn(id: String): Boolean = live?.id == id || (tuningId == id && tuneJob?.isActive == true)
+
+    /** The server's clock as near as this phone knows it (epoch s). */
+    fun serverNowSec(): Double = (now() + skew) / 1000.0
 
     private val listener = object : Player.Listener {
         override fun onEvents(p: Player, events: Player.Events) {
@@ -224,8 +247,15 @@ class Fm(private val app: AppContainer) {
             return failedTo(id)
         }
         tuning = SystemClock.elapsedRealtime()
+        holdUntil = SystemClock.elapsedRealtime() + HOLD_MS
         applied = false
+        tuningId = id
         sync(false)
+        scope.launch {
+            // The hold is over: the station may be heard now, if it has come in.
+            delay(HOLD_MS + 20)
+            sync(false)
+        }
         tuneJob?.cancel()
         tuneJob = scope.launch {
             log("tuning in to $id")
@@ -238,8 +268,28 @@ class Fm(private val app: AppContainer) {
                 app.message("That station can't be tuned in right now")
                 return@launch failedTo(id)
             }
-            play(station, clockOffset(station.serverTime, asked, answered))
+            val offset = clockOffset(station.serverTime, asked, answered)
+            if (station.serverTime > 0) skew = offset
+            play(station, offset)
         }
+    }
+
+    /**
+     * Tune in to station [id] from the FM page, a move from another device, or a tune request:
+     * with the app on screen the meter shows, its needle gliding to the station and hunting about
+     * it, through the static, until the station is heard.
+     */
+    fun tuneIn(id: String) {
+        val at = placeOf(id)
+        if (foreground && app.connect.target.value == null && online && at != null && live?.id != id) {
+            open()
+            needle = at
+            // Only the latest station asked for is waited on.
+            dialled.clear()
+            dialled += id
+            sync(false)
+        }
+        tune(id)
     }
 
     private fun play(station: FmStation, offset: Long) {
@@ -279,6 +329,8 @@ class Fm(private val app: AppContainer) {
         applied = true
         log("live: ${fmLabel(station)} from ${"%.1f".format(java.util.Locale.US, at)} s into ${onAir.first().first.track.title}")
         app.message("Live: ${fmLabel(station)}")
+        // The dial needs the stations, even when the FM page hasn't been opened.
+        if (_stations.value == null) load()
         ticker?.cancel()
         ticker = scope.launch {
             while (isActive) {
@@ -290,22 +342,63 @@ class Fm(private val app: AppContainer) {
         sync(false)
     }
 
-    /** Leave the station (the listener played something else); the queue stays as it is. */
+    /**
+     * Leave the station (the listener played something else, the music moved to another device,
+     * or it stopped). Its songs go with it: they are the station's plan, never ordinary songs to
+     * play or seek in, so nothing of the station is left in the queue to "play here" later.
+     */
     fun stop() {
         tuneJob?.cancel()
         tuneJob = null
         tuning = null
+        tuningId = null
         leaveStation()
     }
 
-    private fun leaveStation() {
-        live ?: return
+    /**
+     * [keepSongs]: the needle has moved off the station and the meter is up. Its songs stay on
+     * the player, paused, only while the listener is between stations (so the player doesn't
+     * vanish mid-scan); the next station replaces them, and closing the meter takes them out.
+     */
+    private fun leaveStation(keepSongs: Boolean = false) {
+        val p = player
+        if (live == null) {
+            if (keepSongs) return
+            // Not live, but a station's songs may still be there (restored, or left mid-tune): never as ordinary songs.
+            if (p != null && removeStationSongs(p) > 0) log("took the station's songs out of the queue")
+            return
+        }
         live = null
+        heardAt = null
         ticker?.cancel()
         ticker = null
-        player?.let { if (it.repeatMode == Player.REPEAT_MODE_OFF) it.repeatMode = repeatBefore }
-        log("left the station")
+        p?.let { if (it.repeatMode == Player.REPEAT_MODE_OFF) it.repeatMode = repeatBefore }
+        val removed = if (keepSongs) 0 else p?.let(::removeStationSongs) ?: 0
+        log("left the station ($removed of its songs taken out of the queue)")
         sync(false)
+    }
+
+    /**
+     * After a restart: still on the station that was live, its songs back on [p] (paused) from
+     * [tracks] at [index]. Nothing is known of its clock yet, so Play tunes in afresh. False when
+     * there is nothing to put back.
+     */
+    fun restore(p: Player, saved: SavedFm, tracks: List<Track>, index: Int): Boolean {
+        val items = tracks.mapNotNull { t -> onAirItem(t)?.let { t to it } }
+        if (items.isEmpty()) return false
+        val tag = TunedStation(saved.id, saved.name, saved.frequency)
+        if (live == null) repeatBefore = p.repeatMode
+        live = Live(
+            saved.id, if (saved.frequency.isEmpty()) saved.name else "${saved.frequency} ${saved.name}", 0L,
+            items.mapTo(ArrayList()) { it.first.id }, ArrayList(), tag,
+        )
+        p.repeatMode = Player.REPEAT_MODE_OFF
+        p.setMediaItems(items.map { it.second }, index.coerceIn(0, items.lastIndex), 0L)
+        p.prepare()
+        log("restored: ${live?.name} (play tunes in afresh)")
+        if (_stations.value == null) load()
+        sync(false)
+        return true
     }
 
     /** The queue changed under the station (a command from another device, say): that leaves it. */
@@ -327,9 +420,23 @@ class Fm(private val app: AppContainer) {
      * catches up with the clock); otherwise the station is asked again (true).
      */
     fun resumes(): Boolean {
-        val l = live ?: return false
         val p = player ?: return false
+        val l = live
+        if (l == null) {
+            // Between stations, what is left of the last one is paused there: Play tunes in to the
+            // station under the needle (or the nearest), never plays that song as an ordinary one.
+            val item = p.currentMediaItem ?: return false
+            if (!fromStation(item)) return false
+            val near = nearest(places.map { it.second }, needle)?.let { places[it.first].first }
+            if (near != null) tune(near) else removeStationSongs(p)
+            return true
+        }
         if (p.playWhenReady) return false
+        // Restored after a restart: nothing known of the station's clock, so ask it.
+        if (l.starts.isEmpty()) {
+            tune(l.id)
+            return true
+        }
         val i = p.currentMediaItemIndex
         val at = l.starts.getOrNull(i)?.let { positionIn(it, now() + l.offset) }
         val length = songSeconds(p)
@@ -344,7 +451,8 @@ class Fm(private val app: AppContainer) {
 
     /** Keep to the station's clock, and top the queue up. On every song change and every second. */
     private fun keepUp() {
-        val l = live ?: return
+        // Restored after a restart and not tuned in yet: no clock to keep to.
+        val l = live?.takeIf { it.starts.isNotEmpty() } ?: return
         val p = player ?: return
         val i = p.currentMediaItemIndex
         if (i < 0) return
@@ -385,12 +493,14 @@ class Fm(private val app: AppContainer) {
         if (tuning != null || tuneJob?.isActive == true) {
             tuneJob?.cancel()
             tuning = null
+            tuningId = null
             sync(false)
         }
     }
 
     private fun failedTo(id: String) {
         tuning = null
+        tuningId = null
         if (dialled.remove(id)) failed = id
         sync(false)
     }
@@ -413,11 +523,14 @@ class Fm(private val app: AppContainer) {
 
     private fun setStations(list: List<FmStation>, note: String) {
         val sorted = byDial(list)
-        val at = place(sorted.map { it.id to it.frequency })
-        places = sorted.zip(at) { s, p -> s.id to p / 10f }
+        val pairs = sorted.map { it.id to it.frequency }
+        val at = place(pairs)
+        band = bandFor(pairs)
+        // Up the dial, in the order the stations sit on it.
+        places = sorted.zip(at) { s, p -> s.id to p / 10f }.sortedBy { it.second }
         _note.value = note
-        _stations.value = sorted
-        if (needle == 0f && places.isNotEmpty()) needle = placeOf(live?.id) ?: home(places.map { it.second })
+        _stations.value = sorted.sortedBy { s -> places.indexOfFirst { it.first == s.id } }
+        if (needle == 0f && places.isNotEmpty()) needle = placeOf(live?.id) ?: home(places.map { it.second }, band)
         sync(false)
     }
 
@@ -445,6 +558,8 @@ class Fm(private val app: AppContainer) {
         meter = false
         idle?.cancel()
         idle = null
+        // Left between stations: what is left of the last one goes.
+        if (live == null) player?.let { if (removeStationSongs(it) > 0) log("took the last station's songs out of the queue") }
         sync(false)
     }
 
@@ -465,7 +580,9 @@ class Fm(private val app: AppContainer) {
             liveId != null && !playingNow(p) -> {}
             liveId != null -> {
                 val onIt = placeOf(liveId)?.let { abs(it - needle) <= FULL } == true
-                if (onIt && heard() && tuning == null && since >= SETTLE) close()
+                // Back to the bar once the station has been playing a while, and the dial left alone.
+                val playingFor = heardAt?.let { SystemClock.elapsedRealtime() - it } ?: 0L
+                if (onIt && heard() && tuning == null && since >= SETTLE && playingFor >= SETTLE) close()
             }
             // Other music has taken over.
             loadedNow(p) && playingNow(p) && !waiting -> close()
@@ -517,13 +634,13 @@ class Fm(private val app: AppContainer) {
     fun move(mhz: Float) {
         if (dialNote().isNotEmpty()) return
         touched = SystemClock.elapsedRealtime()
-        needle = onBand(Math.round(mhz * 50f) / 50f)
+        needle = onBand(Math.round(mhz * 50f) / 50f, band)
         sync(true)
     }
 
     /** The listener let go of the dial at [mhz]: a needle that is all but on a station is pulled onto it. */
     fun drop(mhz: Float) {
-        val at = onBand(mhz)
+        val at = onBand(mhz, band)
         val near = nearest(places.map { it.second }, at)
         move(if (near != null && near.second <= LOCK) places[near.first].second else at)
     }
@@ -535,6 +652,8 @@ class Fm(private val app: AppContainer) {
     private fun rested(id: String) {
         val onIt = placeOf(id)?.let { abs(it - needle) <= LOCK } == true
         if (onIt && meter && foreground && dialNote().isEmpty() && live?.id != id) {
+            // Only the latest station asked for is waited on: a burst of presses ends on the last.
+            dialled.clear()
             dialled += id
             tune(id)
         }
@@ -545,7 +664,7 @@ class Fm(private val app: AppContainer) {
     private fun left() {
         val off = placeOf(live?.id)?.let { abs(it - needle) }
         if (off != null && off > CAPTURE && meter && foreground) {
-            leaveStation()
+            leaveStation(keepSongs = true)
             selfPausing = true
             try { player?.pause() } finally { selfPausing = false }
         }
@@ -583,10 +702,10 @@ class Fm(private val app: AppContainer) {
         // needle goes to it. One the dial did ask for is judged by where the needle is now.
         val dialledIt = changed && liveId != null && dialled.remove(liveId)
         if ((opened || (changed && !dialledIt)) && !moved) placeOf(liveId)?.let { needle = it }
-        if (needle == 0f && places.isNotEmpty()) needle = home(places.map { it.second })
+        if (needle == 0f && places.isNotEmpty()) needle = home(places.map { it.second }, band)
         if (needle != placeHeard && needle != 0f) {
             placeHeard = needle
-            static?.setPlace(bandPlace(needle))
+            static?.setPlace(bandPlace(needle, band))
         }
         val note = if (onScreen) dialNote() else ""
         val active = onScreen && note.isEmpty()
@@ -624,8 +743,12 @@ class Fm(private val app: AppContainer) {
 
         // ---- levels
         val heard = liveId != null && loaded && playing && heard()
-        // One being tuned in has arrived when its song is heard (or it has taken too long).
-        tuning = tuning?.takeIf { SystemClock.elapsedRealtime() - it < 90_000 && !(heard && applied) }
+        // One being tuned in has arrived when its song is heard (or it has taken too long), and
+        // not before the static has been heard a moment, however quickly it came.
+        val clock = SystemClock.elapsedRealtime()
+        tuning = tuning?.takeIf { clock - it < 90_000 && !(heard && applied && clock >= holdUntil) }
+        if (tuning == null) tuningId = null
+        heardAt = if (heard && tuning == null) heardAt ?: clock else null
         val loading = tuning != null || (liveId != null && playing && !heard)
         val (musicMix, fade) = mix(liveOff?.let(::signal) ?: 1f)
         val suppressed = p != null && p.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
@@ -670,26 +793,72 @@ class Fm(private val app: AppContainer) {
             mhz = placeOf(liveId) ?: 0f,
             loading = loading,
             meter = onScreen,
-            needle = if (needle == 0f) 87.5f else needle,
+            needle = if (needle == 0f) band.lowMhz else needle,
             marks = places.map { (id, mhz) -> DialMark(mhz, id == liveId) },
             station = station?.name.orEmpty(),
             status = status,
             ready = note.isEmpty() && places.isNotEmpty(),
+            low = band.lowMhz,
+            high = band.highMhz,
         )
     }
 
     /** A station's song for the queue, marked as one so its place on the station's clock isn't kept as the listener's own. */
-    private fun onAirItem(t: Track): MediaItem? {
-        val item = PlayerConnection.playable(app, t) ?: return null
-        val extras = Bundle(item.mediaMetadata.extras ?: Bundle()).apply { putBoolean(EXTRA_ON_AIR, true) }
-        return item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).build()
-    }
+    private fun onAirItem(t: Track): MediaItem? = PlayerConnection.playable(app, t)?.let(::onAir)
 
     companion object {
         private const val EXTRA_ON_AIR = "medu.onAir"
 
+        /** [item] marked as a station's song. */
+        fun onAir(item: MediaItem): MediaItem {
+            val extras = Bundle(item.mediaMetadata.extras ?: Bundle()).apply { putBoolean(EXTRA_ON_AIR, true) }
+            return item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).build()
+        }
+
+        /**
+         * The queue to keep for a restart, from the player's [items]. While a station is live
+         * ([live]): its songs, marked as the station's (Play then tunes in afresh). Otherwise a
+         * station's songs (left between stations) are never kept: they would come back as ordinary songs.
+         */
+        fun savedQueue(
+            items: List<MediaItem>, index: Int, positionMs: Long, live: TunedStation?, radio: pe.boniface.medu.data.SavedRadio?,
+            track: (MediaItem) -> Track? = PlayerConnection::trackOf,
+        ): pe.boniface.medu.data.SavedQueue {
+            if (live != null) {
+                return pe.boniface.medu.data.SavedQueue(items.mapNotNull(track), index.coerceAtLeast(0), 0L, null, SavedFm(live.id, live.name, live.frequency))
+            }
+            val kept = items.withIndex().filter { !fromStation(it.value) }
+            val at = kept.indexOfFirst { it.index == index }
+            return pe.boniface.medu.data.SavedQueue(kept.mapNotNull { track(it.value) }, at.coerceAtLeast(0), if (at >= 0) positionMs.coerceAtLeast(0) else 0L, radio)
+        }
+
         /** [item] came from a station (whether or not it is still live). */
         fun fromStation(item: MediaItem): Boolean = item.mediaMetadata.extras?.getBoolean(EXTRA_ON_AIR) == true
+
+        /**
+         * Take every station song out of [p]: a station's songs are its plan, never ordinary songs
+         * to play or seek in. Whatever else is queued stays, in order. How many were taken out.
+         */
+        fun removeStationSongs(p: Player): Int {
+            var removed = 0
+            var i = p.mediaItemCount - 1
+            while (i >= 0) {
+                if (!fromStation(p.getMediaItemAt(i))) {
+                    i--
+                    continue
+                }
+                var from = i
+                while (from > 0 && fromStation(p.getMediaItemAt(from - 1))) from--
+                p.removeMediaItems(from, i + 1)
+                removed += i + 1 - from
+                i = from - 1
+            }
+            if (removed > 0 && p.mediaItemCount == 0) p.stop()
+            return removed
+        }
+
+        /** Static covers a tune-in at least this long (the needle's glide), however quickly the station comes in. */
+        const val HOLD_MS = 800L
 
         /** Ask the station for more songs once this few are left after the current one. */
         private const val LOW_WATER = 2

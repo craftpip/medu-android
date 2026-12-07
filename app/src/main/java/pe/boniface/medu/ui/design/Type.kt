@@ -41,3 +41,21 @@ val Typo: Typography
 
 /** The FM meter's scale numbers (88, 92 … 108): small, under the ticks. */
 val DialNumbers = TextStyle(fontSize = 9.sp, lineHeight = 11.sp, fontWeight = FontWeight.SemiBold)
+
+/** The mini player's meter numbers: small, standing on the scale's line beside their ticks (the meter there is no taller than the seek bar's strip). */
+val CompactDialNumbers = TextStyle(
+    fontSize = 7.sp, lineHeight = 8.sp, fontWeight = FontWeight.SemiBold,
+    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+        androidx.compose.ui.text.style.LineHeightStyle.Alignment.Bottom, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
+    ),
+)
+
+/** "98.3 · LIVE" at the end of the mini player's bar: small enough to sit on the bar's line without making the strip taller. */
+val MiniLiveLabel = TextStyle(
+    fontSize = 9.sp, lineHeight = 10.sp, fontWeight = FontWeight.SemiBold,
+    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+        androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
+    ),
+)

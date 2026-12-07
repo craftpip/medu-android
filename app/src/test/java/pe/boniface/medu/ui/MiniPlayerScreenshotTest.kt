@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -76,6 +77,53 @@ class MiniPlayerScreenshotTest {
     @Test fun localLight() = shot("local-playing-light", Fixtures.local(), dark = false)
     @Test fun followingLight() = shot("following-light", Fixtures.following(), dark = false)
     @Test fun lastStateLight() = shot("last-state-light", Fixtures.lastState(), dark = false)
+
+    private val station = pe.boniface.medu.player.FmUi(liveId = "fm1", name = "92.3 Bravo", mhz = 92.3f)
+    private val marks = listOf(88.9f, 92.3f, 97.5f, 103.1f).map { pe.boniface.medu.player.DialMark(it, it == 92.3f) }
+
+    private fun fmShot(name: String, fm: pe.boniface.medu.player.FmUi, dark: Boolean = true) {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { Themed(dark) { MiniPlayerContent(Fixtures.local(), 71_000, MiniActions(), fm = fm) } }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onRoot().captureRoboImage("src/test/screenshots/mini/$name.png")
+    }
+
+    /** A station on air: "92.3 · LIVE" at the end of the glowing bar, in the bar's own row. */
+    @Test fun live() = fmShot("live", station)
+    @Test fun liveLight() = fmShot("live-light", station, dark = false)
+    /** Scanning: the numbered meter in the bar's place, the needle on the live station. */
+    @Test fun liveMeter() = fmShot("live-meter", station.copy(meter = true, needle = 92.3f, marks = marks, station = "Bravo", ready = true))
+
+    /** A station makes the mini player no taller: the same card, with or without the meter, as for a song. */
+    @Test
+    fun aStationKeepsTheMiniPlayersHeight() {
+        val fm = androidx.compose.runtime.mutableStateOf(pe.boniface.medu.player.FmUi())
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Themed(true) {
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.testTag("mini")) {
+                    MiniPlayerContent(Fixtures.local(), 71_000, MiniActions(), fm = fm.value)
+                }
+            }
+        }
+        fun height(): Dp {
+            // A change made here, off the composition's thread, is applied before the frames run.
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            compose.mainClock.advanceTimeBy(1_000)
+            return compose.onNodeWithTag("mini", useUnmergedTree = true).getBoundsInRoot().let { it.bottom - it.top }
+        }
+        val song = height()
+        val strip = compose.onNodeWithTag("mini-strip", useUnmergedTree = true).getBoundsInRoot()
+        fm.value = station
+        assertEquals(song, height())
+        // The label sits inside the strip, not under it.
+        val label = compose.onNodeWithTag("mini-live", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("label $label outside the strip $strip", label.top >= strip.top && label.bottom <= strip.bottom + 0.5.dp)
+        fm.value = station.copy(meter = true, needle = 92.3f, marks = marks, ready = true)
+        assertEquals(song, height())
+        fm.value = pe.boniface.medu.player.FmUi(meter = true, needle = 95f, marks = marks, ready = true)
+        assertEquals(song, height())
+    }
 
     private class Bounds(val art: Pair<Dp, Dp>, val text: Pair<Dp, Dp>, val progress: Dp, val root: Dp)
 

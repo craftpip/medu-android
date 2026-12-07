@@ -243,11 +243,26 @@ class ConnectManager(
     }
 
     /** Move what [from] plays to [to] (`POST /devices/transfer`), in order with the commands. */
-    suspend fun transfer(to: Device, from: Device?): Result<Unit> {
+    suspend fun transfer(to: Device, from: Device?): Result<pe.boniface.medu.data.Moved> {
+        val a = api ?: return Result.failure(IllegalStateException("Not signed in"))
+        val done = CompletableDeferred<Result<pe.boniface.medu.data.Moved>>()
+        var moved = pe.boniface.medu.data.Moved()
+        commands.submit(CommandQueue.Op(
+            null, "transfer to ${to.name}", { moved = a.moveTo(to, from) },
+            dropped = { done.complete(Result.failure(kotlinx.coroutines.CancellationException("Signed out"))) },
+        ) { e ->
+            done.complete(if (e == null) Result.success(moved) else Result.failure(e))
+            afterCommand()
+        })
+        return done.await()
+    }
+
+    /** Ask [device] to tune in to MĒDU FM station [stationId] (a station moving there), in order with the commands. */
+    suspend fun tune(device: Device, stationId: String): Result<Unit> {
         val a = api ?: return Result.failure(IllegalStateException("Not signed in"))
         val done = CompletableDeferred<Result<Unit>>()
         commands.submit(CommandQueue.Op(
-            null, "transfer to ${to.name}", { a.transfer(to, from) },
+            null, "tune ${device.name} to $stationId", { a.tune(device, stationId) },
             dropped = { done.complete(Result.failure(kotlinx.coroutines.CancellationException("Signed out"))) },
         ) { e ->
             done.complete(if (e == null) Result.success(Unit) else Result.failure(e))

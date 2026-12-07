@@ -44,9 +44,18 @@ class MeduConnect(private val req: Requests, private val map: Mappers = Mappers(
     override fun parseDeviceMessage(text: String): DeviceList? = parseDevicesMessage(text, map::coverFor)
 
     override suspend fun transfer(to: Device, from: Device?) {
+        moveTo(to, from)
+    }
+
+    override suspend fun moveTo(to: Device, from: Device?): pe.boniface.medu.data.Moved {
         val m = linkedMapOf<String, JsonElement>("to" to JsonPrimitive(to.id))
         if (from != null) m["from"] = JsonPrimitive(from.id)
-        req.backend("POST", "devices/transfer", body = JsonObject(m))
+        val body = req.backend("POST", "devices/transfer", body = JsonObject(m))
+        return pe.boniface.medu.data.movedOf(body)
+    }
+
+    override suspend fun tune(device: Device, stationId: String) {
+        req.backend("POST", "devices/command", body = commandBody(device, PartyAction.TUNE, null, null, emptyList(), 0, stationId = stationId))
     }
 
     override suspend fun deviceQueue(device: Device): DeviceQueue {

@@ -72,11 +72,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import pe.boniface.medu.R
-import pe.boniface.medu.data.BAND_HIGH
-import pe.boniface.medu.data.BAND_LOW
 import pe.boniface.medu.data.FmStation
 import pe.boniface.medu.data.stationColors
 import pe.boniface.medu.player.FmUi
+import pe.boniface.medu.ui.design.CompactDialNumbers
 import pe.boniface.medu.ui.design.DialNumbers
 import pe.boniface.medu.ui.design.Gutter
 import pe.boniface.medu.ui.design.Leading
@@ -92,8 +91,7 @@ import kotlin.math.sin
 
 private val RadioTower: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_radio_tower)
 
-private const val LOW_MHZ = BAND_LOW / 10f
-private const val SPAN_MHZ = (BAND_HIGH - BAND_LOW) / 10f
+
 
 /** "98.3 · LIVE" under a live seek bar, or "LIVE" for a station with no place on the dial. */
 fun liveLabel(mhz: Float): String = if (mhz > 0f) "%.1f · LIVE".format(Locale.US, mhz) else "LIVE"
@@ -143,7 +141,7 @@ fun FmScreen() {
             ) {
                 items(list, key = { it.id }) { s ->
                     val live = liveId == s.id
-                    FmTile(s, live, live && ui.loading, live && a.app.player.local.isPlaying) { if (live) a.nowPlaying = true else fm.tune(s.id) }
+                    FmTile(s, live, live && ui.loading, live && a.app.player.local.isPlaying) { if (live) a.nowPlaying = true else fm.tuneIn(s.id) }
                 }
             }
         }
@@ -279,7 +277,7 @@ fun drawnNeedle(dial: Dial, fm: FmUi): Float {
     val slow by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1_300, easing = LinearEasing), RepeatMode.Restart), label = "slow")
     val quick by t.animateFloat(0f, 1f, infiniteRepeatable(tween(470, easing = LinearEasing), RepeatMode.Restart), label = "quick")
     val wobble = sway * (0.45f * sin(slow * 2f * PI.toFloat()) + 0.2f * sin(quick * 2f * PI.toFloat()))
-    return (dial.shown.value + wobble).coerceIn(LOW_MHZ, LOW_MHZ + SPAN_MHZ)
+    return (dial.shown.value + wobble).coerceIn(fm.low, fm.high)
 }
 
 /** What the meter does when touched. */
@@ -296,11 +294,15 @@ class DialActions(val open: () -> Unit, val move: (Float) -> Unit, val drop: (Fl
 fun FmMeter(
     fm: FmUi, dial: Dial, needle: Float, lineY: Dp, actions: DialActions?, modifier: Modifier = Modifier,
     ink: Color = Color.White, accent: Color = C.p.accent, needleColor: Color = Color(0xFFFF5A47),
+    /** The mini player's: in the seek bar's strip, no taller than it; the numbers stand on the line. */
+    compact: Boolean = false,
 ) {
     val measurer = rememberTextMeasurer()
     var width by remember { mutableStateOf(1f) }
     val edge = with(androidx.compose.ui.platform.LocalDensity.current) { 2.dp.toPx() }
-    fun mhzAt(x: Float) = (LOW_MHZ + (x - edge) / (width - 2 * edge).coerceAtLeast(1f) * SPAN_MHZ).coerceIn(LOW_MHZ, LOW_MHZ + SPAN_MHZ)
+    val low = fm.low
+    val span = (fm.high - fm.low).coerceAtLeast(1f)
+    fun mhzAt(x: Float) = (low + (x - edge) / (width - 2 * edge).coerceAtLeast(1f) * span).coerceIn(low, low + span)
     val enabled = fm.ready && actions != null
     Canvas(
         modifier
@@ -348,24 +350,37 @@ fun FmMeter(
         width = size.width
         val alpha = if (fm.ready) 1f else 0.5f
         val scale = size.width - 2 * edge
-        fun at(mhz: Float) = edge + (mhz - LOW_MHZ) / SPAN_MHZ * scale
+        fun at(mhz: Float) = edge + (mhz - low) / span * scale
         val line = lineY.toPx()
+        // Numbers every 4 MHz on the FM band (88, 92 … 108), further apart on a wider dial.
+        val every = if (span > 30f) 8 else 4
         // The scale: a line, a tick every half MHz hanging from it (longer at each whole one,
         // longest at the numbered ones), and the numbers beneath.
         drawRect(ink.copy(alpha = 0.55f * alpha), Offset(edge, line - 0.5.dp.toPx()), Size(scale, 1.dp.toPx()))
-        for (i in 0 until 42) {
-            val whole = i % 2 == 1
-            val numbered = whole && ((i - 1) / 2) % 4 == 0
-            val h = (if (numbered) 9 else if (whole) 6 else 3).dp.toPx()
+        for (i in 0..(span * 2).toInt()) {
+            val mhz = low + i * 0.5f
+            val whole = kotlin.math.abs(mhz - Math.round(mhz)) < 0.01f
+            val numbered = whole && Math.round(mhz) % every == 0
+            val h = if (compact) (if (numbered) 4.5f else if (whole) 3f else 1.5f).dp.toPx() else (if (numbered) 9 else if (whole) 6 else 3).dp.toPx()
             drawRect(
                 ink.copy(alpha = (if (numbered) 0.75f else if (whole) 0.45f else 0.25f) * alpha),
-                Offset(at(87.5f + i * 0.5f) - 0.5.dp.toPx(), line), Size(1.dp.toPx(), h),
+                Offset(at(mhz) - 0.5.dp.toPx(), line), Size(1.dp.toPx(), h),
             )
         }
-        for (i in 0 until 6) {
-            val text = measurer.measure((88 + i * 4).toString(), DialNumbers.copy(color = ink.copy(alpha = 0.6f * alpha)))
-            val x = (at(88f + i * 4) - text.size.width / 2f).coerceIn(0f, size.width - text.size.width)
-            drawText(text, topLeft = Offset(x, line + 11.dp.toPx()))
+        val first = kotlin.math.ceil(low / every).toInt() * every
+        var n = first
+        while (n <= low + span + 0.01f) {
+            if (compact) {
+                // Beside its tick, standing on the line, as on a ruler.
+                val text = measurer.measure(n.toString(), CompactDialNumbers.copy(color = ink.copy(alpha = 0.55f * alpha)))
+                val x = (at(n.toFloat()) + 2.dp.toPx()).coerceAtMost(size.width - text.size.width)
+                drawText(text, topLeft = Offset(x, line - 1.dp.toPx() - text.size.height))
+            } else {
+                val text = measurer.measure(n.toString(), DialNumbers.copy(color = ink.copy(alpha = 0.6f * alpha)))
+                val x = (at(n.toFloat()) - text.size.width / 2f).coerceIn(0f, size.width - text.size.width)
+                drawText(text, topLeft = Offset(x, line + 11.dp.toPx()))
+            }
+            n += every
         }
         // Stations: a fine mark standing on the line at each, the live one taller and in the accent.
         for (m in fm.marks) {
@@ -374,8 +389,9 @@ fun FmMeter(
         }
         // The needle: a thin red line right down the scale, with a soft glow.
         val nx = at(needle)
-        drawRoundRect(needleColor.copy(alpha = 0.22f), Offset(nx - 3.dp.toPx(), 0f), Size(6.dp.toPx(), size.height - 2.dp.toPx()), CornerRadius(3.dp.toPx()))
-        drawRect(needleColor, Offset(nx - 0.75.dp.toPx(), 0f), Size(1.5.dp.toPx(), size.height - 2.dp.toPx()))
+        val reach = if (compact) size.height else size.height - 2.dp.toPx()
+        drawRoundRect(needleColor.copy(alpha = 0.22f), Offset(nx - 3.dp.toPx(), 0f), Size(6.dp.toPx(), reach), CornerRadius(3.dp.toPx()))
+        drawRect(needleColor, Offset(nx - 0.75.dp.toPx(), 0f), Size(1.5.dp.toPx(), reach))
     }
 }
 
@@ -387,7 +403,7 @@ fun FmMeter(
 @Composable
 fun LiveOrMeter(
     fm: FmUi, dial: Dial, lineY: Dp, height: Dp, actions: DialActions?, modifier: Modifier = Modifier,
-    ink: Color = Color.White, accent: Color = C.p.accent, bar: @Composable () -> Unit,
+    ink: Color = Color.White, accent: Color = C.p.accent, compact: Boolean = false, bar: @Composable () -> Unit,
 ) {
     val meter by animateFloatAsState(if (fm.meter) 1f else 0f, tween(600, easing = FastOutSlowInEasing), label = "meter")
     Box(modifier.fillMaxWidth().height(height)) {
@@ -395,7 +411,7 @@ fun LiveOrMeter(
         if (meter < 1f) Box(
             Modifier.fillMaxSize().alpha(1f - meter).then(if (actions != null) Modifier.clickable(onClick = actions.open) else Modifier),
         ) { bar() }
-        if (meter > 0f) FmMeter(fm, dial, drawnNeedle(dial, fm), lineY, actions.takeIf { fm.meter }, Modifier.fillMaxSize().alpha(meter), ink = ink, accent = accent)
+        if (meter > 0f) FmMeter(fm, dial, drawnNeedle(dial, fm), lineY, actions.takeIf { fm.meter }, Modifier.fillMaxSize().alpha(meter), ink = ink, accent = accent, compact = compact)
     }
 }
 

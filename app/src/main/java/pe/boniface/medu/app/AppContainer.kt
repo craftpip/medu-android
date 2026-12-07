@@ -159,6 +159,17 @@ class AppContainer(
         )
         player = PlayerConnection(context, this)
         fm = pe.boniface.medu.player.Fm(this)
+        // A station moved to this phone (a tune request in its own entry of the device list): tune
+        // in here, once per request, and stop controlling any other device.
+        val tunes = pe.boniface.medu.data.TuneRequests()
+        scope.launch(Dispatchers.Main) {
+            connect.devices.collect { list ->
+                val id = tunes.take(list, fm.serverNowSec()) ?: return@collect
+                android.util.Log.i("MEDU", "MĒDU FM: asked to tune in to $id")
+                if (connect.target.value != null) player.pinTo(null)
+                if (!fm.isOn(id)) fm.tuneIn(id)
+            }
+        }
         downloads = Downloads(context) { _backend.value }.also {
             it.onMessage = ::message
             it.onBusy = { DownloadService.start(context) }

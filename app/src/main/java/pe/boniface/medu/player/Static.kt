@@ -68,6 +68,12 @@ class StaticNoise(rate: Int) {
     private val stirDecay = exp(-1f / (0.25f * r))
     private var left = 0f
     private var right = 0f
+    /**
+     * The gain that keeps the hiss at [STATIC_RMS] for each low-pass the needle can set (by its
+     * coefficient, rising): a duller place on the band passes less of the noise, and without this
+     * the static came out 4 dB quieter there than promised.
+     */
+    private val gains: List<Pair<Float, Float>>
 
     init {
         val dt = 1f / r
@@ -84,6 +90,45 @@ class StaticNoise(rate: Int) {
             sum += (left * left + right * right).toDouble()
         }
         gain = STATIC_RMS / sqrt(sum / (2 * n)).toFloat().coerceAtLeast(1e-6f)
+        val cuts = (0..12).map { minOf(1800f + 600f * it, r * 0.45f) } + minOf(HIGH_CUT, r * 0.45f)
+        gains = cuts.distinct().map { cut -> 1f - exp(-2f * PI.toFloat() * cut / r) }.sorted().map { c -> c to STATIC_RMS / passed(c) }
+    }
+
+    /** The RMS of full-scale white noise through the high-pass and a low-pass of coefficient [c], from fresh filters. */
+    private fun passed(c: Float): Float {
+        var seed = 0x2545F491u
+        var x1 = 0f
+        var h1 = 0f
+        var y1 = 0f
+        var sum = 0.0
+        val n = 24_576
+        for (i in 0 until n + 2_048) {
+            seed = seed xor (seed shl 13)
+            seed = seed xor (seed shr 17)
+            seed = seed xor (seed shl 5)
+            val x = seed.toInt() * UNIT
+            val h = high * (h1 + x - x1)
+            x1 = x
+            h1 = h
+            y1 += c * (h - y1)
+            // The first moments, while the filters settle, are not counted.
+            if (i >= 2_048) sum += (y1 * y1).toDouble()
+        }
+        return sqrt(sum / n).toFloat().coerceAtLeast(1e-6f)
+    }
+
+    /** The gain for the low-pass the hiss has now. */
+    private fun gainNow(): Float {
+        val c = low
+        if (c <= gains.first().first) return gains.first().second
+        for (i in 1 until gains.size) {
+            val (c1, g1) = gains[i]
+            if (c <= c1) {
+                val (c0, g0) = gains[i - 1]
+                return g0 + (g1 - g0) * ((c - c0) / (c1 - c0).coerceAtLeast(1e-9f))
+            }
+        }
+        return gains.last().second
     }
 
     private fun rand(): UInt {
@@ -141,9 +186,11 @@ class StaticNoise(rate: Int) {
 
     /** Fill [out] with [frames] interleaved stereo frames, the level moving towards [target]. */
     fun fill(out: FloatArray, frames: Int, target: Float) {
+        // As loud wherever the needle is (the low-pass moves slowly: once a block is enough).
+        val g0 = gainNow()
         for (i in 0 until frames) {
             // A stirred needle swells the hiss by up to a third.
-            val g = gain * level.next(target) * (1f + 0.35f * stir)
+            val g = g0 * level.next(target) * (1f + 0.35f * stir)
             raw()
             out[2 * i] = left * g
             out[2 * i + 1] = right * g
@@ -190,9 +237,8 @@ class StaticPlayer(private val log: Boolean) {
         synchronized(lock) { lock.notifyAll() }
     }
 
-    private fun run() {
-        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
-        val rate = AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC).takeIf { it > 0 } ?: 48_000
+    /** A fresh track for [rate] Hz, or null (said in the log: it means no static at all). */
+    private fun build(rate: Int): AudioTrack? {
         val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT)
         val track = runCatching {
             AudioTrack.Builder()
@@ -202,7 +248,19 @@ class StaticPlayer(private val log: Boolean) {
                 .setBufferSizeInBytes(maxOf(min, rate / 10 * 8))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
-        }.getOrNull() ?: return
+        }.onFailure { android.util.Log.w("MEDU-FM", "static: no audio track", it) }.getOrNull() ?: return null
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            android.util.Log.w("MEDU-FM", "static: the audio track didn't initialise (state ${track.state})")
+            track.release()
+            return null
+        }
+        return track
+    }
+
+    private fun run() {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
+        val rate = AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC).takeIf { it > 0 } ?: 48_000
+        var track: AudioTrack? = build(rate)
         val noise = StaticNoise(rate)
         // 10 ms at a time.
         val frames = rate / 100
@@ -211,38 +269,62 @@ class StaticPlayer(private val log: Boolean) {
         var usedDevice: android.media.AudioDeviceInfo? = null
         var sum = 0.0
         var counted = 0
+        var failures = 0
         try {
             while (!closed) {
                 val want = target
                 if (noise.silent(want)) {
                     if (playing) {
-                        track.pause()
-                        track.flush()
+                        track?.let { runCatching { it.pause(); it.flush() } }
                         playing = false
                         if (log) android.util.Log.d("MEDU-FM", "static: silent, track paused")
                     }
                     synchronized(lock) { if (target <= 0f && !closed) lock.wait(1000) }
                     continue
                 }
+                val t = track ?: build(rate).also { track = it; usedDevice = null }
+                if (t == null) {
+                    // No track to play on (the audio server restarting, say): try again shortly.
+                    Thread.sleep(500)
+                    continue
+                }
                 if (usedDevice !== device) {
                     usedDevice = device
-                    track.preferredDevice = usedDevice
+                    t.preferredDevice = usedDevice
                 }
                 noise.tune(place, stirred.getAndSet(0) / 1000f)
                 noise.fill(block, frames, want)
                 if (!playing) {
-                    track.play()
+                    t.play()
                     playing = true
-                    if (log) android.util.Log.d("MEDU-FM", "static: playing at $rate Hz")
+                    if (log) android.util.Log.d("MEDU-FM", "static: playing at $rate Hz (track state ${t.playState})")
                 }
-                track.write(block, 0, block.size, AudioTrack.WRITE_BLOCKING)
+                val wrote = t.write(block, 0, block.size, AudioTrack.WRITE_BLOCKING)
+                if (wrote < 0) {
+                    // A dead track (the output changed, a headset came or went, the audio server
+                    // restarted) never plays again: the static would be gone for good. Make a new one.
+                    android.util.Log.w("MEDU-FM", "static: the audio track failed ($wrote); making a new one")
+                    runCatching { t.release() }
+                    track = null
+                    playing = false
+                    if (++failures > 3) Thread.sleep(500)
+                    continue
+                }
+                failures = 0
                 if (log) {
                     for (v in block) sum += v * v
                     counted += block.size
                     if (counted >= rate * 2) {
-                        // A second of what was really written: the level heard, in dB of full scale.
+                        // A second of what was really written: the level heard, in dB of full scale,
+                        // and that the track is playing it (its head moving on).
                         val rms = sqrt(sum / counted)
-                        android.util.Log.d("MEDU-FM", "static: rms=%.4f (%.1f dBFS) level=%.2f target=%.2f".format(java.util.Locale.US, rms, 20 * kotlin.math.log10(rms.coerceAtLeast(1e-9)), noise.levelNow, want))
+                        android.util.Log.d(
+                            "MEDU-FM",
+                            "static: rms=%.4f (%.1f dBFS) level=%.2f target=%.2f track=%s head=%d".format(
+                                java.util.Locale.US, rms, 20 * kotlin.math.log10(rms.coerceAtLeast(1e-9)), noise.levelNow, want,
+                                if (t.playState == AudioTrack.PLAYSTATE_PLAYING) "playing" else "state ${t.playState}", t.playbackHeadPosition,
+                            ),
+                        )
                         sum = 0.0
                         counted = 0
                     }
@@ -250,8 +332,10 @@ class StaticPlayer(private val log: Boolean) {
             }
         } catch (_: InterruptedException) {
         } finally {
-            runCatching { track.stop() }
-            track.release()
+            track?.let {
+                runCatching { it.stop() }
+                it.release()
+            }
         }
     }
 }

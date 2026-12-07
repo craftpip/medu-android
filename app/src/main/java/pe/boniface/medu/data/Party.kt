@@ -37,6 +37,8 @@ data class Device(
     val shuffle: Boolean? = null,
     /** Player.REPEAT_MODE_* on that device, when the server knows it. */
     val repeatMode: Int? = null,
+    /** A MĒDU FM station this device has been asked to tune in to (for 60 s after the ask), or null. */
+    val tune: TuneRequest? = null,
 ) {
     val kind: DeviceKind get() = deviceKind(client)
 }
@@ -70,6 +72,16 @@ data class DevicePlayback(
  * snapshot (`now_playing.fm`) carry it. [frequency] is as the server gave it ("98.3"; "" = none).
  */
 data class TunedStation(val id: String, val name: String, val frequency: String = "")
+
+/**
+ * A device asked to tune in to a station (`tune` in the devices snapshot, set by a `tune` command
+ * or by moving a device that is on a station): [request] is unique to the ask, [at] its time
+ * (epoch s). The MĒDU app on that device tunes in itself, once per request.
+ */
+data class TuneRequest(val stationId: String, val request: String, val at: Double)
+
+/** What `POST /devices/transfer` did: [stationId] when the source was on an FM station, which moved as a station (a tune request), not as its song. */
+data class Moved(val stationId: String? = null)
 
 /**
  * The account's one player state (`last_state` in `GET /backend/v1/devices`): the active
@@ -128,6 +140,13 @@ interface Party {
     fun parseDeviceMessage(text: String): DeviceList? = null
     /** Move what plays on [from] (or whatever plays, or played last) to [to], and stop the source. */
     suspend fun transfer(to: Device, from: Device? = null)
+    /** [transfer], saying what moved; servers that don't say: an ordinary move. */
+    suspend fun moveTo(to: Device, from: Device? = null): Moved {
+        transfer(to, from)
+        return Moved()
+    }
+    /** Ask [device] to tune in to MĒDU FM station [stationId] (`tune`); servers without it refuse. */
+    suspend fun tune(device: Device, stationId: String): Unit = throw ApiException("This server can't move FM stations", 501)
     suspend fun command(
         device: Device,
         action: String,
@@ -196,6 +215,8 @@ object PartyAction {
     const val REPEAT = "repeat"
     /** Play the device's recorded queue from a queue index (`{"index": n}`). */
     const val QUEUE_JUMP = "queue_jump"
+    /** Tune in to a MĒDU FM station (`{"station_id": id}`): a station moves as a station, never as its song. */
+    const val TUNE = "tune"
     /** The server takes at most this many item ids per play command. */
     const val MAX_IDS = 200
 }
@@ -271,6 +292,14 @@ internal data class PartyDeviceBody(
     val active: Boolean? = null,
     val shuffle: Boolean? = null,
     val repeat: String? = null,
+    val tune: PartyTuneBody? = null,
+)
+
+@Serializable
+internal data class PartyTuneBody(
+    @SerialName("station_id") val stationId: String = "",
+    val request: String = "",
+    val at: Double = 0.0,
 )
 
 @Serializable
@@ -360,13 +389,14 @@ private fun deviceBodies(body: PartyDevicesBody, image: CoverUrl): List<Device> 
             active = d.active == true,
             shuffle = d.shuffle,
             repeatMode = repeatFromWord(d.repeat),
+            tune = d.tune?.takeIf { it.stationId.isNotEmpty() && it.request.isNotEmpty() }?.let { TuneRequest(it.stationId, it.request, it.at) },
         )
     }
 }
 
 internal fun commandBody(
     device: Device, action: String, positionMs: Long?, volume: Int?, itemIds: List<String>, startIndex: Int,
-    on: Boolean? = null, repeatMode: Int? = null, index: Int? = null,
+    on: Boolean? = null, repeatMode: Int? = null, index: Int? = null, stationId: String? = null,
 ): JsonObject {
     val m = linkedMapOf<String, kotlinx.serialization.json.JsonElement>(
         "device_id" to JsonPrimitive(device.id),
@@ -381,6 +411,7 @@ internal fun commandBody(
     if (on != null) m["on"] = JsonPrimitive(on)
     if (repeatMode != null) m["mode"] = JsonPrimitive(repeatWord(repeatMode))
     if (index != null) m["index"] = JsonPrimitive(index)
+    if (stationId != null) m["station_id"] = JsonPrimitive(stationId)
     return JsonObject(m)
 }
 
