@@ -662,7 +662,8 @@ class Fm(private val app: AppContainer) {
             else if (position < 2.0) lagAtStart(late, duration) ?: 0.0 else 0.0).also { l.lag = i to it; l.resumed = false }
         } else 0.0
         // Only within the song: a song that ended early leaves a gap, waited out by playing the next early.
-        val catchUp = expected?.let { it - lag }?.takeIf { heard && it >= 0 && it < duration - 2 && abs(it - position) > DRIFT }
+        // A song that is playing is never moved (that is heard as a skip, or as words said twice):
+        // off the clock, it plays a touch faster or slower until it is back (below).
         // Cut short in the studio: on to the next when its time on air is up.
         val length = l.lengths.getOrNull(i) ?: duration
         // A new song, like a jump, is judged only once it has played a while.
@@ -681,10 +682,6 @@ class Fm(private val app: AppContainer) {
             log("${if (fadesNext) "its slot is over" else "cut short in the studio"} at ${"%.1f".format(java.util.Locale.US, length)} s: on to the next")
             l.judged = clock
             p.seekTo(i + 1, 0L)
-        } else if (catchUp != null) {
-            log("off the clock by ${"%.1f".format(java.util.Locale.US, catchUp - position)} s: catching up")
-            l.judged = clock
-            p.seekTo((catchUp * 1000).toLong())
         } else if (heard && expected != null && l.lag?.first == i) {
             // A song a little off the clock (buffering held it back, or this phone's clock was
             // read better since) is brought back onto it, as every device tuned in should be
