@@ -33,6 +33,7 @@ import pe.boniface.medu.data.LOCK
 import pe.boniface.medu.data.bandPlace
 import pe.boniface.medu.data.byDial
 import pe.boniface.medu.data.DRIFT
+import pe.boniface.medu.data.trimSpeed
 import pe.boniface.medu.data.clockOffset
 import pe.boniface.medu.data.cutShort
 import pe.boniface.medu.data.lagAtStart
@@ -538,6 +539,7 @@ class Fm(private val app: AppContainer) {
             if (p != null && removeStationSongs(p) > 0) log("took the station's songs out of the queue")
             return
         }
+        player?.let { if (it.playbackParameters.speed != 1f) it.setPlaybackSpeed(1f) }
         live = null
         lost = false
         wanted = false
@@ -669,6 +671,7 @@ class Fm(private val app: AppContainer) {
             l.item = i
             l.judged = clock
             l.nudges = 0
+            if (p.playbackParameters.speed != 1f) p.setPlaybackSpeed(1f)
         }
         // With the next coming in over its end, the rest of the file is only a tail to fade under it
         // (played by the crossfade): this item's time is up when its slot is. Moving on is the
@@ -682,18 +685,18 @@ class Fm(private val app: AppContainer) {
             log("off the clock by ${"%.1f".format(java.util.Locale.US, catchUp - position)} s: catching up")
             l.judged = clock
             p.seekTo((catchUp * 1000).toLong())
-        } else if (heard && expected != null && l.lag?.first == i && clock - l.judged >= JUDGE_MS) {
-            // Every few seconds, a song a little off the clock (buffering held it back, or this
-            // phone's clock was read better since) is put back on it, as every device tuned in
-            // should be heard together. The lag a spoken item was let start with stays.
-            l.judged = clock
-            val to = driftFix(position, expected - lag, minOf(length, duration))
-            // A file that can't be sought exactly would be jumped about every time: a few tries a song.
-            if (to != null && l.nudges < NUDGES) {
-                l.nudges++
-                log("off the clock by %d ms: put right (%.2f s → %.2f s)".format(java.util.Locale.US, ((to - position) * 1000).toLong(), position, to))
-                nudged = clock
-                p.seekTo((to * 1000).toLong())
+        } else if (heard && expected != null && l.lag?.first == i) {
+            // A song a little off the clock (buffering held it back, or this phone's clock was
+            // read better since) is brought back onto it, as every device tuned in should be
+            // heard together: by playing a touch faster or slower until it is there, never by
+            // a jump, which was heard as words skipped or said twice. The lag a spoken item was
+            // let start with stays.
+            val trimming = p.playbackParameters.speed != 1f
+            val settled = trimming || clock - l.judged >= JUDGE_MS
+            val want = if (settled) trimSpeed(position, expected - lag, minOf(length, duration), trimming) else 1f
+            if (p.playbackParameters.speed != want) {
+                log("off the clock by %d ms at %.2f s: playing at %.2f".format(java.util.Locale.US, ((expected - lag - position) * 1000).toLong(), position, want))
+                p.setPlaybackSpeed(want)
             }
         }
         if (left <= LOW_WATER) fetch(l)

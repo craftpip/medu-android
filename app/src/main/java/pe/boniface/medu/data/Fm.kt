@@ -175,6 +175,24 @@ const val NUDGE_END = 3.0
 fun driftFix(position: Double, expected: Double, length: Double): Double? =
     expected.takeIf { it >= 0 && it < length - NUDGE_END && position < length - NUDGE_END && abs(it - position) > NUDGE }
 
+/** How much faster or slower a song plays while it is brought back onto the clock. */
+const val TRIM = 0.04f
+/** Back on the clock when this near it (seconds). */
+const val TRIM_DONE = 0.05
+
+/**
+ * The speed to play a song at, [position] when the clock says [expected] (seconds into it, on
+ * air for [length]): a touch faster when it is behind, slower when ahead, 1 when it is near
+ * enough, not begun yet by the clock, or close to its end. [trimming]: it is being brought back
+ * already, which goes on until it is there.
+ */
+fun trimSpeed(position: Double, expected: Double, length: Double, trimming: Boolean): Float {
+    if (expected < 0 || expected >= length - NUDGE_END || position >= length - NUDGE_END) return 1f
+    val off = expected - position
+    if (abs(off) <= if (trimming) TRIM_DONE else NUDGE) return 1f
+    return if (off > 0) 1f + TRIM else 1f - TRIM
+}
+
 /** An over item starting with this little (seconds) left is not worth starting. */
 const val OVER_LAST = 0.5
 /** The station turns down over this long (ms) before an over item starts... */

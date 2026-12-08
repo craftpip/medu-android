@@ -255,4 +255,16 @@ class FmTest {
         // A duck out of range is kept in it.
         assertEquals(1f, s.over[1].duck, 0f)
     }
+
+    @Test fun aSongOffTheClockIsPlayedATouchFasterOrSlowerUntilItIsBack() {
+        assertEquals(1f + TRIM, trimSpeed(60.0, 60.5, 200.0, false), 0f)
+        assertEquals(1f - TRIM, trimSpeed(60.5, 60.0, 200.0, false), 0f)
+        assertEquals(1f, trimSpeed(60.0, 60.3, 200.0, false), 0f)
+        // Once begun it goes on until it is there.
+        assertEquals(1f + TRIM, trimSpeed(60.0, 60.3, 200.0, true), 0f)
+        assertEquals(1f, trimSpeed(60.0, 60.04, 200.0, true), 0f)
+        // Not near the end, nor before the clock says it has begun.
+        assertEquals(1f, trimSpeed(198.0, 199.0, 200.0, false), 0f)
+        assertEquals(1f, trimSpeed(0.0, -1.0, 200.0, false), 0f)
+    }
 }
