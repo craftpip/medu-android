@@ -20,6 +20,8 @@ class OrbitsView(context: Context) : TextureView(context), TextureView.SurfaceTe
     init {
         surfaceTextureListener = this
         isOpaque = true
+        // The screen stays on while the picture shows, as with a video.
+        keepScreenOn = true
     }
 
     fun set(playing: Boolean, accent: Rgb, bg: Rgb, deep: Rgb, settings: SceneSettings, frameNanos: Long) {

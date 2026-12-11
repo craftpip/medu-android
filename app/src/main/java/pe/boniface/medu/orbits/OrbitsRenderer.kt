@@ -287,9 +287,12 @@ class OrbitsRenderer(private val surface: SurfaceTexture, viewW: Int, viewH: Int
             }
         }
 
-        // The backdrop, and the light (with its glow) through the soft clip.
+        // The backdrop, and the light (with its glow) through the soft clip, over the whole window:
+        // its real size, which Android may have changed (back from the lock screen it is the
+        // view's full size again), so the picture is stretched to fill it, never drawn in a corner.
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-        GLES20.glViewport(0, 0, w, h)
+        val (sw, sh) = surfaceSize(w, h)
+        GLES20.glViewport(0, 0, sw, sh)
         GLES20.glUseProgram(composeProgram)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[0])
@@ -306,6 +309,15 @@ class OrbitsRenderer(private val surface: SurfaceTexture, viewW: Int, viewH: Int
         quad(composeProgram)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         EGL14.eglSwapBuffers(display, window)
+    }
+
+    private val query = IntArray(1)
+
+    /** The window surface's size in pixels, or [w] × [h] if it can't be read. */
+    private fun surfaceSize(w: Int, h: Int): Pair<Int, Int> {
+        val sw = if (EGL14.eglQuerySurface(display, window, EGL14.EGL_WIDTH, query, 0)) query[0] else w
+        val sh = if (EGL14.eglQuerySurface(display, window, EGL14.EGL_HEIGHT, query, 0)) query[0] else h
+        return (if (sw > 0) sw else w) to (if (sh > 0) sh else h)
     }
 
     private inline fun pass(program: Int, target: Int, w: Int, h: Int, source: Int, uniforms: ((String) -> Int) -> Unit) {
