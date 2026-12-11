@@ -36,6 +36,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -135,31 +139,10 @@ class MainActivity : ComponentActivity() {
         container.uiSeenAt.value = android.os.SystemClock.elapsedRealtime()
     }
 
-    private var volumeToast: android.widget.Toast? = null
-
-    /**
-     * While this phone follows another device, the volume keys change that device's volume (as with
-     * Spotify Connect). In the background the media session's remote volume does the same.
-     */
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        val player = container.player
-        val r = player.state.value.remote
-        val code = event.keyCode
-        if (r != null && (code == android.view.KeyEvent.KEYCODE_VOLUME_UP || code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
-            if (event.action == android.view.KeyEvent.ACTION_DOWN) {
-                val v = player.stepRemoteVolume(if (code == android.view.KeyEvent.KEYCODE_VOLUME_UP) VOLUME_KEY_STEP else -VOLUME_KEY_STEP)
-                if (v != null) {
-                    volumeToast?.cancel()
-                    volumeToast = android.widget.Toast.makeText(this, "${r.device.name} · volume $v%", android.widget.Toast.LENGTH_SHORT).also { it.show() }
-                }
-            }
-            return true
-        }
-        // Playing through an output that isn't Android's media output (the speaker while Bluetooth
-        // is connected), the keys go on to Android: the media session then has that output's own
-        // volume (see OutputVolume), so Android's volume bar shows and turns it.
-        return super.dispatchKeyEvent(event)
-    }
+    // The volume keys go to Android, which shows its own volume bar for whatever plays: this phone's
+    // media volume, the picked output's own volume when that isn't Android's media output (see
+    // OutputVolume), or the followed device's volume (the media session's remote volume, as with
+    // Spotify Connect). The app adds no note of its own.
 
     override fun onStop() {
         container.player.setForeground(false)
@@ -635,7 +618,9 @@ private fun Shell(app: AppContainer) {
             // its bottom; every page's list ends this much further down, so its last row can still
             // be scrolled clear of it. Nothing of the page shows under the tab bar.
             var chrome by remember { mutableIntStateOf(0) }
+            var tabs by remember { mutableIntStateOf(0) }
             val chromePad = with(androidx.compose.ui.platform.LocalDensity.current) { chrome.toDp() }
+            val tabsPad = with(androidx.compose.ui.platform.LocalDensity.current) { tabs.toDp() }
             Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                 Box(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -669,7 +654,7 @@ private fun Shell(app: AppContainer) {
                 }
                 }
             }
-                NavigationBar(containerColor = C.p.bg, tonalElevation = 0.dp, modifier = Modifier.navigationBarsPadding().padding(0.dp)) {
+                NavigationBar(containerColor = C.p.bg, tonalElevation = 0.dp, modifier = Modifier.onSizeChanged { tabs = it.height }.navigationBarsPadding().padding(0.dp)) {
                     Tab.entries.forEach { t ->
                         NavigationBarItem(
                             selected = nav.tab == t,
@@ -695,20 +680,23 @@ private fun Shell(app: AppContainer) {
                 NowPlaying(shownPlayer) { actions.nowPlaying = false }
             }
             // A small pill that never blocks: it has no touch handling of its own (Material's
-            // snackbar surface swallows taps), so whatever is under it still works. Always at the
-            // top, under the status bar: the mini player, the keyboard and sheets come up from the
-            // bottom, so there nothing covers it.
+            // snackbar surface swallows taps), so whatever is under it still works.
+            // Notes float just above the mini player (or the tab bar, with nothing playing), and
+            // above the keyboard while it is up; over Now Playing, just above the system bar.
+            val noteInsets = androidx.compose.foundation.layout.WindowInsets.ime.union(
+                if (actions.nowPlaying && player.track != null) androidx.compose.foundation.layout.WindowInsets.navigationBars
+                else androidx.compose.foundation.layout.WindowInsets(bottom = chromePad + tabsPad)
+            )
             actions.busy?.let { note ->
                 BusyPill(
                     note,
-                    Modifier.align(Alignment.TopCenter)
-                        .statusBarsPadding().padding(top = Space.s),
+                    Modifier.align(Alignment.BottomCenter).windowInsetsPadding(noteInsets).padding(bottom = Space.s),
                 )
             }
             SnackbarHost(
                 snackbar,
-                Modifier.align(Alignment.TopCenter).testTag("snackbar")
-                    .statusBarsPadding().padding(top = Space.s),
+                Modifier.align(Alignment.BottomCenter).testTag("snackbar")
+                    .windowInsetsPadding(noteInsets).padding(bottom = Space.s),
             ) { data ->
                 Text(
                     data.visuals.message, color = C.p.text, style = Typo.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
