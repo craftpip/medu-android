@@ -10,7 +10,7 @@ import java.nio.ByteOrder
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class AudioTapTest {
-    @After fun off() { AudioTap.on = false }
+    @After fun off() { while (AudioTap.on) AudioTap.listen(false) }
 
     private fun pcm16(vararg v: Short): ByteBuffer =
         ByteBuffer.allocateDirect(v.size * 2).order(ByteOrder.nativeOrder()).apply { v.forEach { putShort(it) }; flip() }
@@ -19,7 +19,7 @@ class AudioTapTest {
         val p = TapProcessor()
         p.configure(AudioProcessor.AudioFormat(44_100, 2, C.ENCODING_PCM_16BIT))
         p.flush()
-        AudioTap.on = true
+        AudioTap.listen(true)
         val before = AudioTap.read(FloatArray(1))
         p.queueInput(pcm16(16384, 0, -16384, -16384))
         val out = p.output
@@ -36,7 +36,6 @@ class AudioTapTest {
         val p = TapProcessor()
         p.configure(AudioProcessor.AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
         p.flush()
-        AudioTap.on = false
         val before = AudioTap.read(FloatArray(1))
         p.queueInput(pcm16(1000, 2000))
         assertEquals(4, p.output.remaining())

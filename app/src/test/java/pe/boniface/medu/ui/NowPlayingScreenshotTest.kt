@@ -11,6 +11,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -235,5 +237,59 @@ class NowPlayingScreenshotTest {
             assertEquals("state $i: title moved", all[0].second, r.second)
             assertEquals("state $i: heart moved", all[0].third, r.third)
         }
+    }
+
+    // ------------------------------------------------------------ Orbits (a still in place of the GPU picture)
+
+    private fun orbits(state: PlayerUi, dark: Boolean = true) {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { WithApp(dark) { CompositionLocalProvider(LocalOrbitsStill provides true) { NowPlaying(state) {} } } }
+        compose.mainClock.advanceTimeBy(800)
+        compose.onNodeWithTag("np-art").performTouchInput { doubleClick() }
+        compose.mainClock.advanceTimeBy(1_000)
+    }
+
+    @Test fun orbitsSong() {
+        orbits(Fixtures.local())
+        compose.onRoot().captureRoboImage("src/test/screenshots/now-playing/orbits-song.png")
+    }
+
+    @Test fun orbitsPaused() {
+        orbits(Fixtures.local(playing = false, quality = null))
+        compose.onRoot().captureRoboImage("src/test/screenshots/now-playing/orbits-paused.png")
+    }
+
+    @Test fun orbitsStation() {
+        orbits(Fixtures.following().let { it.copy(remote = it.remote!!.copy(fm = pe.boniface.medu.data.TunedStation("fm1", "Bravo", "92.3"))) })
+        compose.onRoot().captureRoboImage("src/test/screenshots/now-playing/orbits-station.png")
+    }
+
+    /** The title never jumps: it glides down in small steps to its place over the bar, and back up exactly where it was. */
+    @Test fun orbitsTitleGlidesAndComesBack() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { WithApp(true) { CompositionLocalProvider(LocalOrbitsStill provides true) { NowPlaying(Fixtures.local()) {} } } }
+        compose.mainClock.advanceTimeBy(800)
+        fun title() = compose.onNodeWithTag("np-title", useUnmergedTree = true).getBoundsInRoot()
+        val start = title()
+        compose.onNodeWithTag("np-art").performTouchInput { doubleClick() }
+        val tops = mutableListOf(start.top.value)
+        repeat(60) {
+            compose.mainClock.advanceTimeBy(16)
+            tops += title().top.value
+        }
+        val target = compose.onNodeWithTag("np-orbits-title", useUnmergedTree = true).getBoundsInRoot()
+        assertEquals("ends over the bar", target.top.value, tops.last(), 1f)
+        assertEquals("stays at the left gutter", start.left, title().left)
+        assertTrue("glides down", tops.last() > start.top.value + 100f)
+        for (k in 1 until tops.size) {
+            assertTrue("moved up at frame $k", tops[k] >= tops[k - 1] - 0.5f)
+            assertTrue("jumped ${tops[k] - tops[k - 1]}dp at frame $k", tops[k] - tops[k - 1] < 40f)
+        }
+        compose.onNodeWithTag("np-orbits").assertExists()
+        // Double-tap the picture to go back.
+        compose.onRoot().performTouchInput { doubleClick(center.copy(y = height * 0.3f)) }
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals(start, title())
+        compose.onNodeWithTag("np-orbits").assertDoesNotExist()
     }
 }

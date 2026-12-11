@@ -39,13 +39,15 @@ class OrbitsRenderer(private val surface: SurfaceTexture, viewW: Int, viewH: Int
     private val thread = HandlerThread("orbits").apply { start() }
     private val handler = Handler(thread.looper)
     @Volatile private var running = false
+    private var listening = false
     private var size = Orbits.renderSize(viewW, viewH)
 
     fun start() = handler.post {
         running = true
         try {
             setUp()
-            AudioTap.on = true
+            AudioTap.listen(true)
+            listening = true
             Choreographer.getInstance().postFrameCallback(tick)
         } catch (e: Exception) {
             android.util.Log.w("MEDU", "Orbits: no GPU picture", e)
@@ -64,7 +66,8 @@ class OrbitsRenderer(private val surface: SurfaceTexture, viewW: Int, viewH: Int
     fun stop(done: () -> Unit = {}) {
         handler.post {
             running = false
-            AudioTap.on = false
+            if (listening) AudioTap.listen(false)
+            listening = false
             Choreographer.getInstance().removeFrameCallback(tick)
             tearDown()
             done()

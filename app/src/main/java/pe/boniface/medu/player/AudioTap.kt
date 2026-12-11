@@ -17,6 +17,14 @@ import java.util.concurrent.atomic.AtomicLong
 object AudioTap {
     /** Whether anything is listening. Off, the samples only pass through. */
     @Volatile var on = false
+        private set
+    private val listeners = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** A picture starts ([start] true) or stops listening; the tap is on while any listens. */
+    fun listen(start: Boolean) {
+        val n = if (start) listeners.incrementAndGet() else listeners.updateAndGet { maxOf(it - 1, 0) }
+        on = n > 0
+    }
     /** The rate of the samples in the ring. */
     @Volatile var rate = 48_000
         internal set

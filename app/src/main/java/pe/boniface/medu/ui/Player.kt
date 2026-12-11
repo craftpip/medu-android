@@ -152,7 +152,7 @@ import kotlin.math.roundToInt
  * drawn or shown, so its ticks redraw the bar and times, not the whole player.
  */
 @Composable
-private fun rememberPosition(state: PlayerUi): State<Long> {
+internal fun rememberPosition(state: PlayerUi): State<Long> {
     val a = LocalActions.current
     val pos = remember { mutableLongStateOf(a.player.position()) }
     LaunchedEffect(state.track?.id, state.isPlaying) {
@@ -434,7 +434,7 @@ val MiniMargin = Space.xs + Space.xxs
  * read only where they are drawn, so a glide redraws the backdrop instead of recomposing
  * everything under the palette every frame.
  */
-class ArtInk(val bg: State<Color>, val deep: State<Color>, val accent: State<Color>, val palette: Palette)
+class ArtInk(val bg: State<Color>, val deep: State<Color>, val accent: State<Color>, val palette: Palette, val tones: ArtTones = ArtTones.Neutral)
 
 /**
  * The player's tint from the cover [imageUrl]: always dark, gliding from one cover's colours to the
@@ -458,7 +458,7 @@ fun artInk(imageUrl: String?): ArtInk {
     val deep = animateColorAsState(tones.deep, tween(800), label = "deep")
     val accent = animateColorAsState(tones.accent, tween(800), label = "accent")
     val palette = remember(tones) { inkOn(tones.deep, tones.accent) }
-    return remember(palette) { ArtInk(bg, deep, accent, palette) }
+    return remember(palette) { ArtInk(bg, deep, accent, palette, tones) }
 }
 
 /** White ink on a cover's tint, its accent for highlights; the queue and sheets opened from the player follow it. */
@@ -673,7 +673,7 @@ private fun SongSeek(state: PlayerUi) {
 private fun GlidingPlayPauseIcon(state: PlayerUi, tint: State<Color>) = PlayPauseIcon(state, tint.value, 28.dp)
 
 @Composable
-private fun PlayPauseIcon(state: PlayerUi, tint: Color, size: androidx.compose.ui.unit.Dp) {
+internal fun PlayPauseIcon(state: PlayerUi, tint: Color, size: androidx.compose.ui.unit.Dp) {
     if (state.buffering && !state.isPlaying) {
         CircularProgressIndicator(color = tint, strokeWidth = 2.5.dp, modifier = Modifier.size(size * 0.7f))
     } else {
@@ -720,14 +720,18 @@ fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
     }
     // Like the desktop mini player: always dark, on a backdrop tinted from the cover's colours.
     val art = artInk(t.imageUrl)
+    // Orbits (double-tap the cover); Back leaves it for the player, not the player itself.
+    val vis = rememberOrbitsMode()
+    androidx.activity.compose.BackHandler(enabled = vis.on) { vis.exit() }
+    val orbitsShown by vis.shown
     CompositionLocalProvider(LocalPalette provides art.palette) {
     Box(
         Modifier
             .fillMaxSize()
             // Before the offset: the drag is measured on the screen, not on the moving sheet (which
             // follows the finger, so measured on it the finger would barely seem to move).
-            .pointerInput(showQueue) {
-                if (showQueue) return@pointerInput
+            .pointerInput(showQueue, vis.on) {
+                if (showQueue || vis.on) return@pointerInput
                 val tracker = VelocityTracker()
                 val far = 140.dp.toPx()
                 val flick = 1_200.dp.toPx()
@@ -753,9 +757,13 @@ fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
             val deep = art.deep.value
             drawRect(Brush.verticalGradient(0f to bg, 0.55f to lerp(bg, deep, 0.45f), 1f to deep))
         })
+        if (orbitsShown) {
+            OrbitsPicture(vis, state, art)
+            OrbitsShade(vis, art)
+        }
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = Gutter)) {
             // Close · "NOW PLAYING / album" centred · More, the icons' edges on the gutter.
-            Row(Modifier.fillMaxWidth().height(RowHeight.single), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(RowHeight.single).graphicsLayer { alpha = 1f - vis.fade() }, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose, Modifier.offset(x = -Space.m)) { Icon(Lu.close, "Close", tint = C.p.text, modifier = Modifier.size(26.dp)) }
                 // The album underneath; tapping it opens the album.
                 // Room for both lines always (the header never changes height); what's there is centred in it.
@@ -806,23 +814,26 @@ fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
                     .drawBehind {
                         glowAt?.let { at ->
                             val r = at.width * 0.85f
-                            val g = glow.value
+                            val g = glow.value.let { it.copy(alpha = it.alpha * (1f - vis.fade())) }
                             drawCircle(Brush.radialGradient(listOf(g.copy(alpha = 0.24f), g.copy(alpha = 0f)), at.center, r), r, at.center)
                         }
                     },
             ) {
                 Crossfade(showQueue, modifier = Modifier.fillMaxSize(), animationSpec = tween(250), label = "npq") { q ->
-                    if (q) QueueView(state, fm) else Artwork(state, onClose, fm, dial) { cover ->
+                    if (q) QueueView(state, fm) else Artwork(state, onClose, fm, dial, vis) { cover ->
                         body?.takeIf { it.isAttached && cover.isAttached }?.let { glowAt = it.localBoundingBoxOf(cover, clipBounds = false) }
                     }
                 }
             }
-            Controls(state, showQueue, fm, dial, art.deep) {
-                showQueue = !showQueue
-                // Another device's queue is fetched again on opening if the copy here is old.
-                if (showQueue) a.player.queueOpened()
+            Box(Modifier.graphicsLayer { alpha = 1f - vis.fade() }) {
+                Controls(state, showQueue, fm, dial, art.deep) {
+                    showQueue = !showQueue
+                    // Another device's queue is fetched again on opening if the copy here is old.
+                    if (showQueue) a.player.queueOpened()
+                }
             }
         }
+        if (orbitsShown) OrbitsChrome(vis, state, fm, station, art)
     }
     }
 }
@@ -862,7 +873,7 @@ private val HeartSlot = 48.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dial: Dial? = null, onCover: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit = {}) {
+private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dial: Dial? = null, vis: OrbitsMode? = null, onCover: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit = {}) {
     // On a station (or between stations, with the meter up) what shows is a radio, not a song.
     val station = isStation(state, fm)
     val a = LocalActions.current
@@ -885,21 +896,42 @@ private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dia
             // beside it across the whole screen, and a track change from anywhere slides the same way.
             // A tap does nothing (as on the desktop); long-press opens the track menu.
             MiniTrackPager(
-                pagerState(state, fm), Modifier.padding(top = top).size(side), a.player::next, a.player::previousTrack,
+                pagerState(state, fm),
+                Modifier.padding(top = top).size(side).graphicsLayer {
+                    val f = vis?.fade() ?: 0f
+                    alpha = 1f - f
+                    scaleX = 1f - 0.06f * f
+                    scaleY = 1f - 0.06f * f
+                },
+                a.player::next, a.player::previousTrack,
                 travel = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp, clip = false,
             ) { tr, cur ->
                 Cover(
                     tr.imageUrl,
                     Modifier.fillMaxSize().shadow(28.dp, RoundedCornerShape(CoverRadius), ambientColor = Color.Black, spotColor = Color.Black)
                         .then(if (cur) Modifier.testTag("np-art") else Modifier).clip(RoundedCornerShape(CoverRadius))
-                        .combinedClickable(onLongClick = { if (!station) a.trackMenu = TrackMenu(tr) }, onClick = {}),
+                        // A double-tap brings up Orbits.
+                        .combinedClickable(onLongClick = { if (!station) a.trackMenu = TrackMenu(tr) }, onDoubleClick = vis?.let { v -> { v.enter() } }, onClick = {}),
                     RoundedCornerShape(CoverRadius),
                 )
             }
         }
         Spacer(Modifier.height(TitleGap))
-        // Title and artist share the left gutter; the heart stays centred on their right.
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // Title and artist share the left gutter; the heart stays centred on their right. In Orbits
+        // the block glides down to the bottom left (measured here, moved while drawn), and a swipe
+        // on it goes to the next or previous song or station.
+        val swipeScope = rememberCoroutineScope()
+        val current by rememberUpdatedState(state)
+        val currentFm by rememberUpdatedState(fm)
+        Box(Modifier.fillMaxWidth().orbitsTitle(vis)) {
+        Row(
+            Modifier.fillMaxWidth().orbitsTitleMotion(vis).then(
+                if (vis != null) Modifier.pointerInput(Unit) {
+                    swipeTitle(vis, swipeScope, key = { current.track?.id to currentFm.liveId }, next = a.player::next, previous = a.player::previousTrack)
+                } else Modifier,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(Modifier.weight(1f).testTag("np-title"), horizontalAlignment = Alignment.Start) {
                 // Long titles scroll, as under the desktop sidebar artwork.
                 val haptic = LocalHapticFeedback.current
@@ -911,10 +943,15 @@ private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dia
                 )
                 Spacer(Modifier.height(Space.xs))
                 // Tapping the artist opens their page (when the track knows them); long-press opens the menu.
+                // In Orbits: "artist · album", or the station's name (its header has gone).
+                // Only the switch between the two cross-fades: the line itself (the meter's reading as
+                // the dial turns, who is on air) changes the moment it does.
+                Crossfade(vis?.on == true, animationSpec = tween(300), label = "np-line") { inOrbits ->
+                val line = if (inOrbits) orbitsLine(state, fm, station) else reading ?: t.artist
                 Text(
                     // The meter's reading while it shows; on a station, who is on air (the station is named above).
-                    reading ?: t.artist, color = C.p.textDim, style = Typo.bodyLarge, maxLines = 1, textAlign = TextAlign.Start,
-                    modifier = Modifier.fadingMarquee(reading ?: t.artist, Typo.bodyLarge).testTag("np-artist").then(
+                    line, color = C.p.textDim, style = Typo.bodyLarge, maxLines = 1, textAlign = TextAlign.Start,
+                    modifier = Modifier.fadingMarquee(line, Typo.bodyLarge).testTag("np-artist").then(
                         t.artistId?.takeIf { !fm.live }?.let { id ->
                             Modifier.combinedClickable(onLongClick = { a.trackMenu = TrackMenu(t) }) { a.nav.go(Route.Artist(id)); onClose() }
                         } ?: Modifier.pointerInput(t.id, station) {
@@ -922,17 +959,22 @@ private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dia
                         },
                     ),
                 )
+                }
             }
             var fav by remember(t.id, t.favorite) { mutableStateOf(t.favorite) }
             val pop by animateFloatAsState(if (fav) 1.15f else 1f, tween(160), label = "fav")
             // No heart on a station: it would like the song on air, and a station isn't its songs.
             if (station) Spacer(Modifier.width(HeartSlot))
-            else TapIconButton(onClick = { fav = !fav; a.setFavorite(t.id, fav, track = true) }, Modifier.size(HeartSlot).testTag("np-heart")) {
+            else TapIconButton(
+                onClick = { fav = !fav; a.setFavorite(t.id, fav, track = true) },
+                Modifier.size(HeartSlot).graphicsLayer { alpha = 1f - (vis?.fade() ?: 0f) }.testTag("np-heart"),
+            ) {
                 Icon(
                     if (fav) Lu.heartFilled else Lu.heart, "Favorite",
                     tint = if (fav) C.p.danger else C.p.textDim, modifier = Modifier.size(24.dp).scale(pop),
                 )
             }
+        }
         }
         // The desktop's gap between the lines and the seek bar.
         Spacer(Modifier.height(Space.l))
