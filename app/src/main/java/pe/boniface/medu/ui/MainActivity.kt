@@ -4,6 +4,7 @@ import pe.boniface.medu.data.PlaybackSource
 import androidx.compose.ui.draw.shadow
 import pe.boniface.medu.ui.design.Typo
 import pe.boniface.medu.ui.design.Gutter
+import pe.boniface.medu.ui.design.fadeBottom
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -623,7 +624,12 @@ private fun Shell(app: AppContainer) {
             val tabsPad = with(androidx.compose.ui.platform.LocalDensity.current) { tabs.toDp() }
             Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-                Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                // The page fades away behind the mini player: fully shown down to its top, gone a
+                // little before its bottom, so nothing shows between it and the tab bar. With no
+                // mini player, a short fade at the tab bar. Only the page: not the mini player or tabs.
+                val pageFade = if (chromePad > 0.dp) (chromePad - MiniMargin - Space.s).coerceAtLeast(Space.m) else Space.m
+                val pageFadeInset = if (chromePad > 0.dp) Space.s else 0.dp
+                Box(Modifier.fillMaxSize().fadeBottom(pageFade, pageFadeInset).statusBarsPadding()) {
                     CompositionLocalProvider(LocalChromePad provides chromePad) {
                     // Every page in the back stacks keeps its state (scroll position, tabs, filters) while it
                     // is covered by deeper pages, so going back shows it exactly as it was left. A page that

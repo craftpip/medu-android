@@ -416,6 +416,9 @@ fun TintedMiniPlayer(state: PlayerUi, positionMs: Long, actions: MiniActions, fm
 private fun pagerState(state: PlayerUi, fm: FmUi): PlayerUi =
     if (fm.live) state.copy(queue = listOfNotNull(state.track), index = 0) else state
 
+/** The space above and below the mini player's card. */
+val MiniMargin = Space.xs + Space.xxs
+
 /** The cover's colours for a backdrop ([bg] → [deep]) and white ink on it ([palette]). */
 class ArtInk(val bg: Color, val deep: Color, val palette: Palette)
 
@@ -484,7 +487,7 @@ fun MiniPlayerContent(state: PlayerUi, positionMs: Long, actions: MiniActions, b
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = Gutter, vertical = Space.xs + Space.xxs)
+            .padding(horizontal = Gutter, vertical = MiniMargin)
             .clip(RoundedCornerShape(Radius.m))
             .then(if (backdrop != null) Modifier.background(backdrop) else Modifier.background(C.p.raised))
             // Tap opens the player; long-press opens the track menu, like a track row.
