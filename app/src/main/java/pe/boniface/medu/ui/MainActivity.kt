@@ -7,6 +7,7 @@ import pe.boniface.medu.ui.design.Gutter
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.border
 import android.Manifest
 import android.content.pm.PackageManager
@@ -151,6 +152,17 @@ class MainActivity : ComponentActivity() {
                     volumeToast?.cancel()
                     volumeToast = android.widget.Toast.makeText(this, "${r.device.name} · volume $v%", android.widget.Toast.LENGTH_SHORT).also { it.show() }
                 }
+            }
+            return true
+        }
+        // Playing through an output that isn't Android's media output (the speaker while Bluetooth
+        // is connected): the keys turn that output's volume, not the one that plays nothing.
+        val out = container.output
+        if (r == null && out.offRoute.value && (code == android.view.KeyEvent.KEYCODE_VOLUME_UP || code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+                val v = out.step(if (code == android.view.KeyEvent.KEYCODE_VOLUME_UP) 1 else -1)
+                volumeToast?.cancel()
+                volumeToast = android.widget.Toast.makeText(this, "${out.name} · volume $v%", android.widget.Toast.LENGTH_SHORT).also { it.show() }
             }
             return true
         }
@@ -627,12 +639,13 @@ private fun Shell(app: AppContainer) {
 
     CompositionLocalProvider(LocalActions provides actions, LocalDownloads provides marks) {
         Box(Modifier.fillMaxSize().background(C.p.bg)) {
-            // The page fills the screen and scrolls on behind the mini player, which floats over it
-            // with the tab bar; every page's list ends this much further down, so its last row can
-            // still be scrolled clear of them.
+            // The page ends at the tab bar and scrolls on behind the mini player, which floats over
+            // its bottom; every page's list ends this much further down, so its last row can still
+            // be scrolled clear of it. Nothing of the page shows under the tab bar.
             var chrome by remember { mutableIntStateOf(0) }
             val chromePad = with(androidx.compose.ui.platform.LocalDensity.current) { chrome.toDp() }
-            Box(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                 Box(Modifier.fillMaxSize().statusBarsPadding()) {
                     CompositionLocalProvider(LocalChromePad provides chromePad) {
                     // Every page in the back stacks keeps its state (scroll position, tabs, filters) while it
@@ -655,13 +668,15 @@ private fun Shell(app: AppContainer) {
                     ) { page -> saved.SaveableStateProvider(page.key) { Page(page.route) } }
                     }
                 }
-                // Everything under the page, over it at the bottom.
+                // Over the bottom of the page.
                 Column(Modifier.align(Alignment.BottomCenter).onSizeChanged { chrome = it.height }) {
                 EchoBanners()
                 // The exit animation draws the last state that had a track, not an empty box (UI-SPEC V12).
                 AnimatedVisibility(miniShown, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
                     MiniPlayer(shownPlayer) { actions.nowPlaying = true }
                 }
+                }
+            }
                 NavigationBar(containerColor = C.p.bg, tonalElevation = 0.dp, modifier = Modifier.navigationBarsPadding().padding(0.dp)) {
                     Tab.entries.forEach { t ->
                         NavigationBarItem(
@@ -678,7 +693,6 @@ private fun Shell(app: AppContainer) {
                             ),
                         )
                     }
-                }
                 }
             }
             AnimatedVisibility(
