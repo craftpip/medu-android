@@ -147,16 +147,19 @@ import pe.boniface.medu.player.FmUi
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Position of the playing track, refreshed while it is on screen. */
+/**
+ * Position of the playing track, refreshed while it is on screen. A [State]: read it where it is
+ * drawn or shown, so its ticks redraw the bar and times, not the whole player.
+ */
 @Composable
-private fun position(state: PlayerUi): Long {
+private fun rememberPosition(state: PlayerUi): State<Long> {
     val a = LocalActions.current
-    var pos by remember { mutableLongStateOf(a.player.position()) }
+    val pos = remember { mutableLongStateOf(a.player.position()) }
     LaunchedEffect(state.track?.id, state.isPlaying) {
-        pos = a.player.position()
+        pos.longValue = a.player.position()
         while (state.isPlaying) {
             delay(500)
-            pos = a.player.position()
+            pos.longValue = a.player.position()
         }
     }
     return pos
@@ -346,8 +349,9 @@ fun MiniPlayer(state: PlayerUi, onOpen: () -> Unit) {
     val t = state.track ?: return
     // This phone's station, or the station the device it controls is tuned to, shows live.
     val fm = shownFm(state)
+    val position = rememberPosition(state)
     TintedMiniPlayer(
-        state, position(state),
+        state, { position.value },
         MiniActions(
             // A station is not a song: no song menu for what is on air.
             open = onOpen, menu = { if (!fm.live && !fm.meter) a.trackMenu = TrackMenu(t) }, toggle = a.player::toggle, next = a.player::next,
@@ -406,7 +410,7 @@ fun dialActions(): DialActions {
 
 /** [MiniPlayerContent] tinted from the cover like the full player (and the desktop's mini player). */
 @Composable
-fun TintedMiniPlayer(state: PlayerUi, positionMs: Long, actions: MiniActions, fm: FmUi = FmUi(), dial: DialActions? = null) {
+fun TintedMiniPlayer(state: PlayerUi, positionMs: () -> Long, actions: MiniActions, fm: FmUi = FmUi(), dial: DialActions? = null) {
     val art = artInk(state.track?.imageUrl)
     CompositionLocalProvider(LocalPalette provides art.palette) {
         MiniPlayerContent(
@@ -489,7 +493,7 @@ fun playerSource(state: PlayerUi, fm: FmUi = FmUi()): PlaybackSource? = when {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MiniPlayerContent(
-    state: PlayerUi, positionMs: Long, actions: MiniActions,
+    state: PlayerUi, positionMs: () -> Long, actions: MiniActions,
     /** The tinted backdrop and progress colour, read as they are drawn (they glide between covers). */
     backdrop: (() -> Brush)? = null, accent: (() -> Color)? = null,
     fm: FmUi = FmUi(), dialActions: DialActions? = null,
@@ -567,11 +571,15 @@ fun MiniPlayerContent(
                     }
                 }
             } else {
-                val frac = if (state.durationMs > 0) (positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
+                val dur = state.durationMs
                 // Inset under the content, as Spotify draws it, rather than along the card's rounded edge.
                 Box(Modifier.padding(top = MiniBarTop).padding(horizontal = Space.s).fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp)).background(C.p.track).testTag("mini-progress")) {
                     val still = C.p.accent
-                    Box(Modifier.fillMaxWidth(frac).height(2.dp).drawBehind { drawRect(accent?.invoke() ?: still) })
+                    // Read as it is drawn: the position's ticks redraw this line, nothing else.
+                    Box(Modifier.fillMaxSize().drawBehind {
+                        val frac = if (dur > 0) (positionMs().toFloat() / dur).coerceIn(0f, 1f) else 0f
+                        drawRect(accent?.invoke() ?: still, size = androidx.compose.ui.geometry.Size((size.width * frac).roundToInt().toFloat(), size.height))
+                    })
                 }
             }
         }
@@ -612,6 +620,51 @@ private fun MiniDestination(device: pe.boniface.medu.data.Device, modifier: Modi
         Text("Playing on ${device.name}", color = C.p.accentInk,
             style = Typo.bodySmall.copy(fontWeight = FontWeight.SemiBold),
             maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * The song's seek bar and times, in their own scope: the position's ticks (twice a second) and a
+ * drag recompose only these, not the controls around them.
+ */
+@Composable
+private fun SongSeek(state: PlayerUi) {
+    val a = LocalActions.current
+    val pos by rememberPosition(state)
+    var seeking by remember { mutableStateOf<Float?>(null) }
+    val dur = state.durationMs
+    // After a release the bar stays where it was let go until playback gets there (the position
+    // is only read twice a second), instead of jumping back first. Cleared by a new track.
+    var landed by remember(state.track?.id) { mutableStateOf<Float?>(null) }
+    LaunchedEffect(landed) {
+        if (landed != null) {
+            delay(2_000)
+            landed = null
+        }
+    }
+    val played = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
+    landed?.let { if (dur > 0 && abs(it - played) * dur < 1_500) landed = null }
+    val frac = seeking ?: landed ?: played
+    Column {
+        // As on the desktop: a thin white bar, in the cover's accent while it is dragged.
+        SeekBar(frac, fill = Color.White.copy(alpha = 0.9f), activeFill = C.p.accent, onSeek = { seeking = it }, onDone = {
+            seeking?.let {
+                a.player.seekTo((it * dur).toLong())
+                landed = it
+            }
+            seeking = null
+        })
+        Row(Modifier.fillMaxWidth().padding(top = Space.xxs), verticalAlignment = Alignment.CenterVertically) {
+            Text(formatTime((frac * dur).toLong()), color = C.p.textDim, style = Typo.labelMedium.copy(fontFeatureSettings = "tnum"), modifier = Modifier.weight(1f))
+            // An error shows between the times, in their text size, so it never changes the row's height.
+            Box(Modifier.weight(1.4f), contentAlignment = Alignment.Center) {
+                state.error?.let { Text(it, color = C.p.danger, style = Typo.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) }
+            }
+            Text(
+                if (state.buffering) "Buffering…" else "-" + formatTime(dur - (frac * dur).toLong()),
+                color = C.p.textDim, style = Typo.labelMedium.copy(fontFeatureSettings = "tnum"), textAlign = TextAlign.End, modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 
@@ -892,21 +945,6 @@ private val TitleGap = Space.xl
 @Composable
 private fun Controls(state: PlayerUi, queueOpen: Boolean, fm: FmUi, dial: Dial, deep: State<Color>, toggleQueue: () -> Unit) {
     val a = LocalActions.current
-    val pos = position(state)
-    var seeking by remember { mutableStateOf<Float?>(null) }
-    val dur = state.durationMs
-    // After a release the bar stays where it was let go until playback gets there (the position
-    // is only read twice a second), instead of jumping back first. Cleared by a new track.
-    var landed by remember(state.track?.id) { mutableStateOf<Float?>(null) }
-    LaunchedEffect(landed) {
-        if (landed != null) {
-            delay(2_000)
-            landed = null
-        }
-    }
-    val played = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
-    landed?.let { if (dur > 0 && abs(it - played) * dur < 1_500) landed = null }
-    val frac = seeking ?: landed ?: played
     Column(Modifier.testTag("np-controls").padding(bottom = Space.s)) {
         if (isStation(state, fm)) {
             // While live the whole bar glows, and "98.3 · LIVE" stands in for the times; the meter
@@ -929,27 +967,7 @@ private fun Controls(state: PlayerUi, queueOpen: Boolean, fm: FmUi, dial: Dial, 
                     }
                 }
             }
-        } else {
-        // As on the desktop: a thin white bar, in the cover's accent while it is dragged.
-        SeekBar(frac, fill = Color.White.copy(alpha = 0.9f), activeFill = C.p.accent, onSeek = { seeking = it }, onDone = {
-            seeking?.let {
-                a.player.seekTo((it * dur).toLong())
-                landed = it
-            }
-            seeking = null
-        })
-        Row(Modifier.fillMaxWidth().padding(top = Space.xxs), verticalAlignment = Alignment.CenterVertically) {
-            Text(formatTime((frac * dur).toLong()), color = C.p.textDim, style = Typo.labelMedium.copy(fontFeatureSettings = "tnum"), modifier = Modifier.weight(1f))
-            // An error shows between the times, in their text size, so it never changes the row's height.
-            Box(Modifier.weight(1.4f), contentAlignment = Alignment.Center) {
-                state.error?.let { Text(it, color = C.p.danger, style = Typo.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) }
-            }
-            Text(
-                if (state.buffering) "Buffering…" else "-" + formatTime(dur - (frac * dur).toLong()),
-                color = C.p.textDim, style = Typo.labelMedium.copy(fontFeatureSettings = "tnum"), textAlign = TextAlign.End, modifier = Modifier.weight(1f),
-            )
-        }
-        }
+        } else SongSeek(state)
         // Shuffle · previous · play · next · repeat, spread across the width but kept clear of the
         // screen's edges (the user found them too far out in the corners).
         Row(

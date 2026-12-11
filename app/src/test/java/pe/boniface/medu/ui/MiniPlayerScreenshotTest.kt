@@ -33,7 +33,7 @@ class MiniPlayerScreenshotTest {
     private fun shot(name: String, state: PlayerUi, dark: Boolean = true) {
         // A fixed moment, so animations (the buffering spinner) are drawn the same every run.
         compose.mainClock.autoAdvance = false
-        compose.setContent { Themed(dark) { MiniPlayerContent(state, 71_000, MiniActions()) } }
+        compose.setContent { Themed(dark) { MiniPlayerContent(state, { 71_000L }, MiniActions()) } }
         compose.mainClock.advanceTimeBy(500)
         compose.onRoot().captureRoboImage("src/test/screenshots/mini/$name.png")
     }
@@ -41,7 +41,7 @@ class MiniPlayerScreenshotTest {
     /** As the app shows it: tinted from the cover, in either theme. */
     private fun tinted(name: String, state: PlayerUi, dark: Boolean = true) {
         compose.mainClock.autoAdvance = false
-        compose.setContent { Themed(dark) { TintedMiniPlayer(state, 71_000, MiniActions()) } }
+        compose.setContent { Themed(dark) { TintedMiniPlayer(state, { 71_000L }, MiniActions()) } }
         compose.mainClock.advanceTimeBy(1500)
         compose.onRoot().captureRoboImage("src/test/screenshots/mini/$name.png")
     }
@@ -49,7 +49,7 @@ class MiniPlayerScreenshotTest {
     /** A song whose cover link has no picture, after a coloured one: grey, not the last song's colours. */
     @Test fun tintedBrokenArtAfterColour() {
         val state = androidx.compose.runtime.mutableStateOf(Fixtures.local())
-        compose.setContent { Themed(true) { TintedMiniPlayer(state.value, 71_000, MiniActions()) } }
+        compose.setContent { Themed(true) { TintedMiniPlayer(state.value, { 71_000L }, MiniActions()) } }
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(1500)
         state.value = Fixtures.local(Fixtures.song.copy(id = "t9", imageUrl = "broken:t9"))
@@ -76,7 +76,7 @@ class MiniPlayerScreenshotTest {
         val remote = Fixtures.following().let { it.copy(remote = it.remote!!.copy(
             fm = pe.boniface.medu.data.TunedStation("fm1", "Bravo", "92.3"),
         )) }
-        compose.setContent { Themed(true) { MiniPlayerContent(remote, 71_000, MiniActions(), fm = station) } }
+        compose.setContent { Themed(true) { MiniPlayerContent(remote, { 71_000L }, MiniActions(), fm = station) } }
         compose.onNodeWithText("Playing on Desktop").assertExists()
         compose.onNodeWithTag("mini-artist").assertDoesNotExist()
         compose.onNodeWithTag("mini-source").assertDoesNotExist()
@@ -85,7 +85,7 @@ class MiniPlayerScreenshotTest {
     @Test fun queueSourceNeverAddsThirdLine() {
         compose.setContent { Themed(true) { MiniPlayerContent(
             Fixtures.local().copy(source = pe.boniface.medu.data.PlaybackSource("Playlist", "Evening favorites")),
-            71_000, MiniActions(),
+            { 71_000L }, MiniActions(),
         ) } }
         compose.onNodeWithText(Fixtures.song.artist).assertExists()
         compose.onNodeWithText("Playlist · Evening favorites").assertDoesNotExist()
@@ -105,7 +105,7 @@ class MiniPlayerScreenshotTest {
 
     private fun fmShot(name: String, fm: pe.boniface.medu.player.FmUi, dark: Boolean = true) {
         compose.mainClock.autoAdvance = false
-        compose.setContent { Themed(dark) { MiniPlayerContent(Fixtures.local(), 71_000, MiniActions(), fm = fm) } }
+        compose.setContent { Themed(dark) { MiniPlayerContent(Fixtures.local(), { 71_000L }, MiniActions(), fm = fm) } }
         compose.mainClock.advanceTimeBy(1_000)
         compose.onRoot().captureRoboImage("src/test/screenshots/mini/$name.png")
     }
@@ -124,7 +124,7 @@ class MiniPlayerScreenshotTest {
         compose.setContent {
             Themed(true) {
                 androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.testTag("mini")) {
-                    MiniPlayerContent(Fixtures.local(), 71_000, MiniActions(), fm = fm.value)
+                    MiniPlayerContent(Fixtures.local(), { 71_000L }, MiniActions(), fm = fm.value)
                 }
             }
         }
@@ -166,7 +166,7 @@ class MiniPlayerScreenshotTest {
     /** The text block is centred on the art in every state; the art, bar and card never move. */
     @Test
     fun textBlockIsCentredOnTheArtAndNothingMoves() {
-        compose.setContent { Themed(true) { MiniPlayerContent(shown.value, 71_000, MiniActions()) } }
+        compose.setContent { Themed(true) { MiniPlayerContent(shown.value, { 71_000L }, MiniActions()) } }
         val states = listOf(Fixtures.local(), Fixtures.local().copy(source = pe.boniface.medu.data.PlaybackSource("Playlist", "Evening favorites")), Fixtures.following(), Fixtures.lastState(), Fixtures.local(buffering = true, playing = false), Fixtures.local(Fixtures.noArtist), Fixtures.following(Fixtures.noArtist))
         val all = states.map(::measure)
         for ((i, b) in all.withIndex()) {
@@ -222,7 +222,7 @@ class MiniPlayerScreenshotTest {
         val state = androidx.compose.runtime.mutableStateOf(Fixtures.local())
         val toNext = { state.value = state.value.copy(track = Fixtures.next, index = 1, durationMs = Fixtures.next.durationMs) }
         compose.mainClock.autoAdvance = false
-        compose.setContent { Themed(true) { MiniPlayerContent(state.value, 71_000, MiniActions(next = toNext)) } }
+        compose.setContent { Themed(true) { MiniPlayerContent(state.value, { 71_000L }, MiniActions(next = toNext)) } }
         compose.mainClock.advanceTimeBy(100)
         val start = coverLeft()!!
         compose.onNodeWithTag("mini-text", useUnmergedTree = true).performTouchInput { swipeLeft(durationMillis = 120) }
@@ -234,7 +234,7 @@ class MiniPlayerScreenshotTest {
     fun buttonChangeSlidesWithoutAJump() {
         val state = androidx.compose.runtime.mutableStateOf(Fixtures.local())
         compose.mainClock.autoAdvance = false
-        compose.setContent { Themed(true) { MiniPlayerContent(state.value, 71_000, MiniActions()) } }
+        compose.setContent { Themed(true) { MiniPlayerContent(state.value, { 71_000L }, MiniActions()) } }
         compose.mainClock.advanceTimeBy(100)
         val start = coverLeft()!!
         state.value = state.value.copy(track = Fixtures.next, index = 1, durationMs = Fixtures.next.durationMs)
