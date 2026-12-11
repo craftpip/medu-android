@@ -239,4 +239,11 @@ class ScreensScreenshotTest(private val dark: Boolean) {
             SheetBody { TrackMenuContent(TrackMenu(ScreenData.tracks[0].copy(playlistEntryId = "e1"), playlistId = "pl1"), medu = false, done = {}, openPicker = {}, confirmDelete = {}) }
         }
     }
+
+    // ------------------------------------------------------------ Album menu (playlists and artists share it)
+
+    @Test fun albumMenu() {
+        server()
+        both("album-menu") { SheetBody { MediaMenuContent(ScreenData.albums[0], done = {}, tracks = { emptyList() }) } }
+    }
 }

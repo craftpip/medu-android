@@ -68,6 +68,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import pe.boniface.medu.R
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -108,21 +119,83 @@ private fun SheetHeader(title: String, subtitle: String, image: String?, round: 
         leadingGap = Space.m,
         titleStyle = Typo.titleSmall,
     )
-    SheetDivider()
 }
 
-@Composable
-private fun SheetDivider() = HorizontalDivider(color = C.p.menuLine, modifier = Modifier.padding(vertical = Space.xs))
+/** The menus' icons: Lucide, like the player's and the desktop app's. */
+private object SheetIcon {
+    val playNext: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_list_start)
+    val addToQueue: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_list_end)
+    val addToPlaylist: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_list_plus)
+    val removeFromQueue: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_list_x)
+    val removeFromPlaylist: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_list_minus)
+    val play: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_play)
+    val shuffle: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_shuffle)
+    val heart: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_heart)
+    val heartFilled: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_heart_filled)
+    val download: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_download)
+    val downloaded: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_circle_check)
+    val cancel: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_x)
+    val similar: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_audio_lines)
+    val dislike: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_thumbs_down)
+    val playOn: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_cast)
+    val album: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_disc_3)
+    val artist: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_mic_vocal)
+    val delete: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_trash_2)
+    val chevron: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_chevron_right)
+    val plus: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_plus)
+}
+
+/** A menu row: shorter than a list row, so a whole menu usually fits without filling the screen. */
+private val SheetRowHeight = 48.dp
+
+/** A menu's icon size, rows and quick actions alike. */
+private val SheetIconSize = 20.dp
 
 @Composable
-private fun SheetItem(icon: ImageVector, text: String, danger: Boolean = false, chevron: Boolean = false, onClick: () -> Unit) {
-    ListRow(
-        text,
-        leading = { RowIcon(icon, if (danger) C.p.danger else C.p.textDim) },
-        trailing = if (chevron) ({ RowChevron() }) else null,
-        titleColor = if (danger) C.p.danger else C.p.text,
-        onClick = onClick,
-    )
+private fun SheetGap() = Spacer(Modifier.height(Space.s))
+
+@Composable
+private fun SheetDivider() = HorizontalDivider(color = C.p.menuLine, modifier = Modifier.padding(horizontal = Gutter, vertical = Space.xs))
+
+/** A menu action; [detail] follows the action in dim text (the album's or artist's name). */
+@Composable
+private fun SheetItem(icon: ImageVector, text: String, detail: String? = null, danger: Boolean = false, chevron: Boolean = false, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = SheetRowHeight).clickable(onClick = onClick).padding(horizontal = Gutter),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = if (danger) C.p.danger else C.p.textDim, modifier = Modifier.size(SheetIconSize))
+        Spacer(Modifier.width(Space.l))
+        Text(text, color = if (danger) C.p.danger else C.p.text, style = Typo.bodyLarge, maxLines = 1)
+        if (!detail.isNullOrEmpty()) {
+            Spacer(Modifier.width(Space.s))
+            Text(detail, color = C.p.textDim, style = Typo.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        }
+        Spacer(Modifier.weight(1f))
+        if (chevron) Icon(SheetIcon.chevron, null, tint = C.p.textFaint, modifier = Modifier.size(18.dp))
+    }
+}
+
+/** The most used actions, side by side under the header. */
+@Composable
+private fun QuickActions(content: @Composable RowScope.() -> Unit) = Row(
+    Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(horizontal = Gutter, vertical = Space.s),
+    horizontalArrangement = Arrangement.spacedBy(Space.s),
+    content = content,
+)
+
+@Composable
+private fun RowScope.QuickAction(icon: ImageVector, text: String, tint: Color = C.p.text, onClick: () -> Unit) {
+    Column(
+        Modifier.weight(1f).fillMaxHeight().heightIn(min = 64.dp)
+            .clip(RoundedCornerShape(Radius.m)).background(C.p.text.copy(alpha = 0.06f))
+            .clickable(onClick = onClick).padding(horizontal = Space.xs, vertical = Space.s),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Space.xs, Alignment.CenterVertically),
+    ) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(SheetIconSize))
+        Text(text, color = C.p.text, style = Typo.labelMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 // ---------------------------------------------------------------- track menu
@@ -207,49 +280,53 @@ fun TrackMenuContent(menu: TrackMenu, medu: Boolean, done: (() -> Unit) -> Unit,
     val a = LocalActions.current
     val t = menu.track
     Column {
-    SheetHeader(t.title, t.artist, t.imageUrl)
-    // Listening controls first, as on the desktop app.
-    SheetItem(MixIcon, "Start Mix") { done { a.playStation(t.id, t.title, seed = t) } }
-    SheetItem(Icons.Rounded.Waves, "Similar Tracks") { done { a.nav.go(Route.Similar(t.id, t.title)); a.nowPlaying = false } }
-    SheetItem(
-        if (t.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-        if (t.favorite) "Unfavorite" else "Favorite",
-    ) {
-        done { a.setFavorite(t.id, !t.favorite, track = true) { menu.onRemoved?.let { if (t.favorite) it() } } }
-    }
-    if (medu) SheetItem(Icons.Rounded.ThumbDown, "Dislike") { done { a.notForMe(t) } }
-    SheetDivider()
-    if (t.albumId != null && t.album.isNotEmpty()) SheetItem(Icons.Rounded.Album, t.album) { done { a.nav.go(Route.Album(t.albumId)); a.nowPlaying = false } }
-    if (t.artistId != null && t.artist.isNotEmpty()) SheetItem(Icons.Rounded.Person, t.artist) { done { a.nav.go(Route.Artist(t.artistId)); a.nowPlaying = false } }
-    SheetDivider()
-    SheetItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to Playlist…", chevron = true) { openPicker() }
-    SheetDivider()
-    SheetItem(Icons.Rounded.SkipNext, "Play Next") { done { a.player.playNext(listOf(t)); a.toast("Playing next") } }
-    SheetItem(Icons.AutoMirrored.Rounded.QueueMusic, "Add to Queue") { done { a.player.addToQueue(listOf(t)); a.toast("Added to queue") } }
-    SheetItem(Icons.Rounded.PlayArrow, "Play Now") { done { a.player.play(listOf(t)) } }
-    // Other devices only on a MĒDU Server (one player per account); plain Jellyfin is local only.
-    if (medu) SheetItem(Icons.Rounded.Devices, "Play on…", chevron = true) { done { a.devices = DevicePick(t) } }
-    when (LocalDownloads.current.state(t.id)) {
-        DownloadState.Done -> SheetItem(Icons.Rounded.DownloadDone, "Remove Download") {
-            done { a.app.downloads.remove(listOf(t.id)); a.toast("Download removed") }
-        }
-        DownloadState.Queued -> SheetItem(Icons.Rounded.Close, "Cancel Download") { done { a.app.downloads.cancel(t.id) } }
-        DownloadState.None -> SheetItem(Icons.Rounded.Download, "Download") { done { a.download(listOf(t)) } }
-    }
-    if (menu.queueIndex != null) SheetItem(Icons.Rounded.RemoveCircleOutline, "Remove from Queue", danger = true) {
-        done { a.player.removeAt(menu.queueIndex) }
-    }
-    if (menu.playlistId != null && t.playlistEntryId != null) SheetItem(Icons.Rounded.Delete, "Remove from Playlist", danger = true) {
-        done {
-            a.act("Removed from playlist") {
-                it.removeFromPlaylist(menu.playlistId, listOf(t.playlistEntryId))
-                a.app.recordPlaylist(menu.playlistId, played = false)
-                menu.onRemoved?.invoke()
+        SheetHeader(t.title, t.artist, t.imageUrl)
+        QuickActions {
+            QuickAction(SheetIcon.playNext, "Play Next") { done { a.player.playNext(listOf(t)); a.toast("Playing next") } }
+            QuickAction(SheetIcon.addToQueue, "Add to Queue") { done { a.player.addToQueue(listOf(t)); a.toast("Added to queue") } }
+            QuickAction(
+                if (t.favorite) SheetIcon.heartFilled else SheetIcon.heart,
+                if (t.favorite) "Unfavorite" else "Favorite",
+                tint = if (t.favorite) C.p.danger else C.p.text,
+            ) {
+                done { a.setFavorite(t.id, !t.favorite, track = true) { menu.onRemoved?.let { if (t.favorite) it() } } }
+            }
+            when (LocalDownloads.current.state(t.id)) {
+                DownloadState.Done -> QuickAction(SheetIcon.downloaded, "Remove Download", tint = C.p.accentInk) {
+                    done { a.app.downloads.remove(listOf(t.id)); a.toast("Download removed") }
+                }
+                DownloadState.Queued -> QuickAction(SheetIcon.cancel, "Cancel Download") { done { a.app.downloads.cancel(t.id) } }
+                DownloadState.None -> QuickAction(SheetIcon.download, "Download") { done { a.download(listOf(t)) } }
             }
         }
-    }
-    SheetDivider()
-    SheetItem(Icons.Rounded.DeleteForever, "Delete from Jellyfin", danger = true) { confirmDelete() }
+        // Listening controls first, as on the desktop app.
+        SheetItem(MixIcon, "Start Mix") { done { a.playStation(t.id, t.title, seed = t) } }
+        SheetItem(SheetIcon.similar, "Similar Tracks") { done { a.nav.go(Route.Similar(t.id, t.title)); a.nowPlaying = false } }
+        SheetItem(SheetIcon.play, "Play Now") { done { a.player.play(listOf(t)) } }
+        // Other devices only on a MĒDU Server (one player per account); plain Jellyfin is local only.
+        if (medu) SheetItem(SheetIcon.playOn, "Play on…", chevron = true) { done { a.devices = DevicePick(t) } }
+        SheetItem(SheetIcon.addToPlaylist, "Add to Playlist…", chevron = true) { openPicker() }
+        if (medu) SheetItem(SheetIcon.dislike, "Dislike") { done { a.notForMe(t) } }
+        val album = t.albumId != null && t.album.isNotEmpty()
+        val artist = t.artistId != null && t.artist.isNotEmpty()
+        if (album || artist) SheetGap()
+        if (album) SheetItem(SheetIcon.album, "Go to Album", detail = t.album) { done { a.nav.go(Route.Album(t.albumId!!)); a.nowPlaying = false } }
+        if (artist) SheetItem(SheetIcon.artist, "Go to Artist", detail = t.artist) { done { a.nav.go(Route.Artist(t.artistId!!)); a.nowPlaying = false } }
+        // What removes or deletes, last and apart.
+        SheetDivider()
+        if (menu.queueIndex != null) SheetItem(SheetIcon.removeFromQueue, "Remove from Queue", danger = true) {
+            done { a.player.removeAt(menu.queueIndex) }
+        }
+        if (menu.playlistId != null && t.playlistEntryId != null) SheetItem(SheetIcon.removeFromPlaylist, "Remove from Playlist", danger = true) {
+            done {
+                a.act("Removed from playlist") {
+                    it.removeFromPlaylist(menu.playlistId, listOf(t.playlistEntryId))
+                    a.app.recordPlaylist(menu.playlistId, played = false)
+                    menu.onRemoved?.invoke()
+                }
+            }
+        }
+        SheetItem(SheetIcon.delete, "Delete from Jellyfin", danger = true) { confirmDelete() }
     }
 }
 
@@ -270,7 +347,7 @@ private fun PlaylistPicker(onBack: () -> Unit, onNew: () -> Unit, onPick: (Media
         Loaded(state, retry) { all ->
             val shown = remember(all, filter) { if (filter.isBlank()) all else all.filter { it.title.contains(filter.trim(), true) } }
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
-                if (filter.isBlank()) item { SheetItem(Icons.Rounded.Add, "New Playlist…", onClick = onNew) }
+                if (filter.isBlank()) item { SheetItem(SheetIcon.plus, "New Playlist…", onClick = onNew) }
                 if (shown.isEmpty()) item { Dim("No playlists match “${filter.trim()}”", Modifier.padding(horizontal = Gutter, vertical = Space.m)) }
                 items(shown, key = { it.id }) { pl ->
                     ListRow(
@@ -331,8 +408,17 @@ fun MediaSheet(m: Media, onDismiss: () -> Unit) {
             MediaKind.Artist -> b.artist(m.id).tracks
         }
     }
-    var fav by remember { mutableStateOf(m.favorite) }
     Sheet(onDismiss) {
+        MediaMenuContent(m, ::done, ::tracks)
+    }
+}
+
+/** The album, playlist or artist menu's actions; [done] runs an action and closes the sheet. */
+@Composable
+fun MediaMenuContent(m: Media, done: (() -> Unit) -> Unit, tracks: suspend () -> List<Track>) {
+    val a = LocalActions.current
+    var fav by remember { mutableStateOf(m.favorite) }
+    Column {
         SheetHeader(m.title, m.subtitle, m.imageUrl, round = m.kind == MediaKind.Artist)
         fun play(shuffle: Boolean) = done {
             a.act {
@@ -341,17 +427,19 @@ fun MediaSheet(m: Media, onDismiss: () -> Unit) {
                 a.player.play(list, shuffle = shuffle, source = PlaybackSource(m.kind.name, m.title, m.id))
             }
         }
-        SheetItem(Icons.Rounded.PlayArrow, "Play") { play(false) }
-        SheetItem(Icons.Rounded.Shuffle, "Shuffle") { play(true) }
-        SheetItem(Icons.Rounded.SkipNext, "Play Next") { done { a.act("Playing next") { a.player.playNext(tracks()) } } }
-        SheetItem(Icons.AutoMirrored.Rounded.QueueMusic, "Add to Queue") { done { a.act("Added to queue") { a.player.addToQueue(tracks()) } } }
+        QuickActions {
+            QuickAction(SheetIcon.play, "Play") { play(false) }
+            QuickAction(SheetIcon.shuffle, "Shuffle") { play(true) }
+            QuickAction(SheetIcon.playNext, "Play Next") { done { a.act("Playing next") { a.player.playNext(tracks()) } } }
+            QuickAction(SheetIcon.addToQueue, "Add to Queue") { done { a.act("Added to queue") { a.player.addToQueue(tracks()) } } }
+        }
         SheetItem(MixIcon, "Start Mix") { done { a.playStation(m.id, m.title) } }
-        SheetItem(Icons.Rounded.Download, "Download") { done { a.act { a.download(tracks()) } } }
-        SheetItem(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (fav) "Unfavorite" else "Favorite") {
+        SheetItem(if (fav) SheetIcon.heartFilled else SheetIcon.heart, if (fav) "Unfavorite" else "Favorite") {
             fav = !fav
             done { a.setFavorite(m.id, fav) }
         }
-        if (m.kind == MediaKind.Album && m.artistId != null) SheetItem(Icons.Rounded.Person, m.subtitle.ifEmpty { "Artist" }) {
+        SheetItem(SheetIcon.download, "Download") { done { a.act { a.download(tracks()) } } }
+        if (m.kind == MediaKind.Album && m.artistId != null) SheetItem(SheetIcon.artist, "Go to Artist", detail = m.subtitle) {
             done { a.nav.go(Route.Artist(m.artistId)) }
         }
     }
