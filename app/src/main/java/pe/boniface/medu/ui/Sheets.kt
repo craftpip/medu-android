@@ -283,7 +283,7 @@ fun TrackMenuContent(menu: TrackMenu, medu: Boolean, done: (() -> Unit) -> Unit,
         SheetHeader(t.title, t.artist, t.imageUrl)
         QuickActions {
             QuickAction(SheetIcon.playNext, "Play Next") { done { a.player.playNext(listOf(t)); a.toast("Playing next") } }
-            QuickAction(SheetIcon.addToQueue, "Add to Queue") { done { a.player.addToQueue(listOf(t)); a.toast("Added to queue") } }
+            QuickAction(SheetIcon.addToQueue, "To Queue") { done { a.player.addToQueue(listOf(t)); a.toast("Added to queue") } }
             QuickAction(
                 if (t.favorite) SheetIcon.heartFilled else SheetIcon.heart,
                 if (t.favorite) "Unfavorite" else "Favorite",
@@ -431,7 +431,7 @@ fun MediaMenuContent(m: Media, done: (() -> Unit) -> Unit, tracks: suspend () ->
             QuickAction(SheetIcon.play, "Play") { play(false) }
             QuickAction(SheetIcon.shuffle, "Shuffle") { play(true) }
             QuickAction(SheetIcon.playNext, "Play Next") { done { a.act("Playing next") { a.player.playNext(tracks()) } } }
-            QuickAction(SheetIcon.addToQueue, "Add to Queue") { done { a.act("Added to queue") { a.player.addToQueue(tracks()) } } }
+            QuickAction(SheetIcon.addToQueue, "To Queue") { done { a.act("Added to queue") { a.player.addToQueue(tracks()) } } }
         }
         SheetItem(MixIcon, "Start Mix") { done { a.playStation(m.id, m.title) } }
         SheetItem(if (fav) SheetIcon.heartFilled else SheetIcon.heart, if (fav) "Unfavorite" else "Favorite") {
