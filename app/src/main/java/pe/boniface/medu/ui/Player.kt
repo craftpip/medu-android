@@ -754,9 +754,10 @@ private fun Modifier.fadingMarquee(text: String, style: TextStyle, initialDelayM
             if (textWidth > size.width + 1f && size.width > 0f) {
                 val edge = minOf(0.25f, fadeWidth / size.width)
                 drawRect(
+                    // Only the end fades: at rest the text starts at the left edge, and its first
+                    // letters must keep all their ink.
                     brush = Brush.horizontalGradient(
-                        0f to Color.Transparent, edge to Color.Black,
-                        (1f - edge) to Color.Black, 1f to Color.Transparent,
+                        0f to Color.Black, (1f - edge) to Color.Black, 1f to Color.Transparent,
                     ),
                     blendMode = BlendMode.DstIn,
                 )
