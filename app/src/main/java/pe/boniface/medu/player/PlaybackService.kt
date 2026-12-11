@@ -248,9 +248,10 @@ class PlaybackService : MediaSessionService() {
         // Going live or off changes which buttons work (Next scans, the seek bar is gone), and a
         // live station has no length and its name under the song (see SessionPlayer).
         main.launch {
-            app.fm.ui.map { it.live to it.name }.distinctUntilChanged().collect {
-                fmPlayer.commandsChanged()
+            // Tuning in and coming through too: the bar shows from the moment the station is heard.
+            app.fm.ui.map { Triple(it.live, it.name, it.tuning || it.loading) }.distinctUntilChanged().collect {
                 fmPlayer.liveChanged()
+                fmPlayer.commandsChanged()
             }
         }
         // The status bar icon says what plays: a Radio station, a Mix, or anything else.
@@ -277,7 +278,12 @@ class PlaybackService : MediaSessionService() {
                 override fun onConnect(mediaSession: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
                     val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                         .add(androidx.media3.session.SessionCommand(ECHO_LEAVE, android.os.Bundle.EMPTY)).build()
-                    return MediaSession.ConnectionResult.AcceptedResultBuilder(mediaSession).setAvailableSessionCommands(commands).build()
+                    // The notification's controller also sets what Android's own media controls
+                    // (the shade, the lock screen, Bluetooth) may do: a plain progress line there,
+                    // with no dot to drag. The app's own controller keeps seeking.
+                    val player = if (mediaSession.isMediaNotificationController(controller)) systemControlsCommands() else MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(mediaSession)
+                        .setAvailableSessionCommands(commands).setAvailablePlayerCommands(player).build()
                 }
 
                 override fun onCustomCommand(
@@ -736,11 +742,18 @@ private class SessionPlayer(private val exo: ExoPlayer, private val app: pe.boni
 
     override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
 
-    // A live station has no length and can't be seeked: the notification, the lock screen and
-    // Android's media controls show no progress bar (the platform session gets no DURATION).
-    // The app reads its own track lengths, so its screens are unchanged.
-    override fun getDuration(): Long = if (app.fm.isLive) C.TIME_UNSET else super.getDuration()
-    override fun getContentDuration(): Long = if (app.fm.isLive) C.TIME_UNSET else super.getContentDuration()
+    // What Android's media controls show as the bar. A song: its length, also while the next one
+    // loads (its known length, so the bar never goes and comes back on a skip). A live station:
+    // the item on air, and how far the station's clock is into it, so the bar moves with the
+    // station and starts again with each item; none while tuning in. The app reads its own
+    // lengths and shows a station as live, so its screens are unchanged.
+    override fun getDuration(): Long = sessionDuration(onAir(), super.getDuration(), trackLength())
+    override fun getContentDuration(): Long = duration
+    override fun getCurrentPosition(): Long = sessionPosition(onAir(), super.getCurrentPosition())
+    override fun getContentPosition(): Long = currentPosition
+
+    private fun onAir(): OnAirProgress? = if (app.fm.isLive) app.fm.onAirProgress() ?: NO_BAR else null
+    private fun trackLength(): Long? = currentMediaItem?.let(PlayerConnection::trackOf)?.durationMs
     override fun isCurrentMediaItemLive(): Boolean = app.fm.isLive || super.isCurrentMediaItemLive()
     override fun isCurrentMediaItemDynamic(): Boolean = app.fm.isLive || super.isCurrentMediaItemDynamic()
     override fun isCurrentMediaItemSeekable(): Boolean = !app.fm.isLive && super.isCurrentMediaItemSeekable()
@@ -749,7 +762,7 @@ private class SessionPlayer(private val exo: ExoPlayer, private val app: pe.boni
     override fun getMediaMetadata(): androidx.media3.common.MediaMetadata {
         val all = super.getMediaMetadata()
         if (!app.fm.isLive) return all
-        // No length from the metadata either (the platform session would take it instead).
+        // No length from the metadata either (the platform session would take it instead of the on-air one).
         val m = if (all.durationMs == null) all else all.buildUpon().setDurationMs(null).build()
         val name = app.fm.ui.value.name.takeIf { it.isNotBlank() } ?: return m
         val artist = m.artist?.toString()?.takeIf { it.isNotBlank() }
@@ -871,3 +884,26 @@ private class LocalOrStreamed(private val local: DataSource, private val remote:
 
 /** How long a paused phone stays reachable for other devices (as Spotify keeps its notification). */
 private const val REACHABLE_MS = 30 * 60_000L
+
+/** Live, with nothing on air to show (tuning in, static, off the plan): no bar. */
+private val NO_BAR = OnAirProgress(-1L, 0L)
+
+/**
+ * The length Android's media controls get: on a live station ([onAir] non-null) the item on air's,
+ * or none; otherwise the player's, or while it doesn't know yet (the next song loading), the
+ * song's known length.
+ */
+internal fun sessionDuration(onAir: OnAirProgress?, player: Long, track: Long?): Long = when {
+    onAir != null -> if (onAir.lengthMs > 0) onAir.lengthMs else C.TIME_UNSET
+    player != C.TIME_UNSET && player > 0 -> player
+    track != null && track > 0 -> track
+    else -> player
+}
+
+/** The position they get: on a live station, how far the station's clock is into the item on air. */
+internal fun sessionPosition(onAir: OnAirProgress?, player: Long): Long =
+    if (onAir != null && onAir.lengthMs > 0) onAir.positionMs else player
+
+/** What Android's own media controls may do: everything but dragging the bar (it shows as a plain line). */
+internal fun systemControlsCommands(all: Player.Commands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS): Player.Commands =
+    all.buildUpon().removeAll(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, Player.COMMAND_SEEK_BACK, Player.COMMAND_SEEK_FORWARD).build()

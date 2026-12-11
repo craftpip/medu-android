@@ -641,6 +641,22 @@ class Fm(private val app: AppContainer) {
         return true
     }
 
+    /**
+     * The item on air now, for the notification's bar: its length on air and how far into it
+     * the station's clock is (ms, less the lag it was let start with, so it matches what is
+     * heard). Null while tuning in, through static, off the plan, or with no length known.
+     */
+    fun onAirProgress(): OnAirProgress? {
+        val l = live?.takeIf { it.starts.isNotEmpty() && !lost } ?: return null
+        if (tuning != null) return null
+        val p = player ?: return null
+        val i = p.currentMediaItemIndex
+        if (i < 0 || i >= p.mediaItemCount || p.getMediaItemAt(i).mediaId != l.ids.getOrNull(i)) return null
+        val start = l.starts.getOrNull(i) ?: return null
+        val lag = l.lag?.takeIf { it.first == i }?.second ?: 0.0
+        return onAirProgress(start, l.lengths.getOrNull(i) ?: songSeconds(p), now() + l.offset, lag)
+    }
+
     private fun songSeconds(p: Player): Double =
         p.duration.takeIf { it > 0 }?.let { it / 1000.0 }
             ?: (p.currentMediaItem?.let(PlayerConnection::trackOf)?.durationMs ?: 0L) / 1000.0
@@ -1368,4 +1384,15 @@ class Fm(private val app: AppContainer) {
         /** Left between stations this long, the meter and its static give up. */
         private const val GIVE_UP = 20_000L
     }
+}
+
+/** An item on air: its length on air and how far into it the station is (ms). */
+data class OnAirProgress(val lengthMs: Long, val positionMs: Long)
+
+/** [start] (server ms), [lengthS] on air (seconds), at [serverNow], heard [lagS] behind the clock; null without a length. */
+fun onAirProgress(start: Long, lengthS: Double, serverNow: Long, lagS: Double = 0.0): OnAirProgress? {
+    if (!(lengthS > 0.0)) return null
+    val length = (lengthS * 1000).toLong()
+    val at = ((positionIn(start, serverNow) - lagS) * 1000).toLong().coerceIn(0L, length)
+    return OnAirProgress(length, at)
 }
