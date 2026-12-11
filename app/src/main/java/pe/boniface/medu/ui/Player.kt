@@ -29,6 +29,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.State
 import kotlinx.coroutines.launch
 import pe.boniface.medu.data.Track
 import pe.boniface.medu.data.TunedStation
@@ -408,7 +409,11 @@ fun dialActions(): DialActions {
 fun TintedMiniPlayer(state: PlayerUi, positionMs: Long, actions: MiniActions, fm: FmUi = FmUi(), dial: DialActions? = null) {
     val art = artInk(state.track?.imageUrl)
     CompositionLocalProvider(LocalPalette provides art.palette) {
-        MiniPlayerContent(state, positionMs, actions, backdrop = Brush.horizontalGradient(listOf(art.bg, art.deep)), fm = fm, dialActions = dial)
+        MiniPlayerContent(
+            state, positionMs, actions,
+            backdrop = { Brush.horizontalGradient(listOf(art.bg.value, art.deep.value)) }, accent = { art.accent.value },
+            fm = fm, dialActions = dial,
+        )
     }
 }
 
@@ -419,8 +424,13 @@ private fun pagerState(state: PlayerUi, fm: FmUi): PlayerUi =
 /** The space above and below the mini player's card. */
 val MiniMargin = Space.xs + Space.xxs
 
-/** The cover's colours for a backdrop ([bg] → [deep]) and white ink on it ([palette]). */
-class ArtInk(val bg: Color, val deep: Color, val palette: Palette)
+/**
+ * The cover's colours for a backdrop ([bg] → [deep]) and its [accent], gliding from the last
+ * cover's; and white ink on it ([palette]), at the new cover's colours. The gliding ones are
+ * read only where they are drawn, so a glide redraws the backdrop instead of recomposing
+ * everything under the palette every frame.
+ */
+class ArtInk(val bg: State<Color>, val deep: State<Color>, val accent: State<Color>, val palette: Palette)
 
 /**
  * The player's tint from the cover [imageUrl]: always dark, gliding from one cover's colours to the
@@ -440,10 +450,11 @@ fun artInk(imageUrl: String?): ArtInk {
             else -> tones
         }
     }
-    val bg by animateColorAsState(tones.bg, tween(800), label = "bg")
-    val deep by animateColorAsState(tones.deep, tween(800), label = "deep")
-    val accent by animateColorAsState(tones.accent, tween(800), label = "accent")
-    return ArtInk(bg, deep, inkOn(deep, accent))
+    val bg = animateColorAsState(tones.bg, tween(800), label = "bg")
+    val deep = animateColorAsState(tones.deep, tween(800), label = "deep")
+    val accent = animateColorAsState(tones.accent, tween(800), label = "accent")
+    val palette = remember(tones) { inkOn(tones.deep, tones.accent) }
+    return remember(palette) { ArtInk(bg, deep, accent, palette) }
 }
 
 /** White ink on a cover's tint, its accent for highlights; the queue and sheets opened from the player follow it. */
@@ -477,7 +488,12 @@ fun playerSource(state: PlayerUi, fm: FmUi = FmUi()): PlaybackSource? = when {
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun MiniPlayerContent(state: PlayerUi, positionMs: Long, actions: MiniActions, backdrop: Brush? = null, fm: FmUi = FmUi(), dialActions: DialActions? = null) {
+fun MiniPlayerContent(
+    state: PlayerUi, positionMs: Long, actions: MiniActions,
+    /** The tinted backdrop and progress colour, read as they are drawn (they glide between covers). */
+    backdrop: (() -> Brush)? = null, accent: (() -> Color)? = null,
+    fm: FmUi = FmUi(), dialActions: DialActions? = null,
+) {
     val t = state.track ?: return
     var drag by remember { mutableFloatStateOf(0f) }
     val remoteDevice = state.remote?.device
@@ -489,7 +505,7 @@ fun MiniPlayerContent(state: PlayerUi, positionMs: Long, actions: MiniActions, b
             .fillMaxWidth()
             .padding(horizontal = Gutter, vertical = MiniMargin)
             .clip(RoundedCornerShape(Radius.m))
-            .then(if (backdrop != null) Modifier.background(backdrop) else Modifier.background(C.p.raised))
+            .then(if (backdrop != null) Modifier.drawBehind { drawRect(backdrop()) } else Modifier.background(C.p.raised))
             // Tap opens the player; long-press opens the track menu, like a track row.
             .combinedClickable(onClick = actions.open, onLongClick = actions.menu)
             .pointerInput(Unit) {
@@ -554,7 +570,8 @@ fun MiniPlayerContent(state: PlayerUi, positionMs: Long, actions: MiniActions, b
                 val frac = if (state.durationMs > 0) (positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
                 // Inset under the content, as Spotify draws it, rather than along the card's rounded edge.
                 Box(Modifier.padding(top = MiniBarTop).padding(horizontal = Space.s).fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp)).background(C.p.track).testTag("mini-progress")) {
-                    Box(Modifier.fillMaxWidth(frac).height(2.dp).background(C.p.accent))
+                    val still = C.p.accent
+                    Box(Modifier.fillMaxWidth(frac).height(2.dp).drawBehind { drawRect(accent?.invoke() ?: still) })
                 }
             }
         }
@@ -597,6 +614,10 @@ private fun MiniDestination(device: pe.boniface.medu.data.Device, modifier: Modi
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
+
+/** The full player's play icon in the backdrop's deep tone, gliding with it in its own small scope. */
+@Composable
+private fun GlidingPlayPauseIcon(state: PlayerUi, tint: State<Color>) = PlayPauseIcon(state, tint.value, 28.dp)
 
 @Composable
 private fun PlayPauseIcon(state: PlayerUi, tint: Color, size: androidx.compose.ui.unit.Dp) {
@@ -646,8 +667,7 @@ fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
     }
     // Like the desktop mini player: always dark, on a backdrop tinted from the cover's colours.
     val art = artInk(t.imageUrl)
-    val (bg, deep, ink) = Triple(art.bg, art.deep, art.palette)
-    CompositionLocalProvider(LocalPalette provides ink) {
+    CompositionLocalProvider(LocalPalette provides art.palette) {
     Box(
         Modifier
             .fillMaxSize()
@@ -672,10 +692,14 @@ fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
                 }
             }
             .offset { IntOffset(0, dragY.value.roundToInt().coerceAtLeast(0)) }
-            .background(deep)
+            .drawBehind { drawRect(art.deep.value) }
             .pointerInput(Unit) { detectTapGestures { } },
     ) {
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to bg, 0.55f to lerp(bg, deep, 0.45f), 1f to deep)))
+        Box(Modifier.fillMaxSize().drawBehind {
+            val bg = art.bg.value
+            val deep = art.deep.value
+            drawRect(Brush.verticalGradient(0f to bg, 0.55f to lerp(bg, deep, 0.45f), 1f to deep))
+        })
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = Gutter)) {
             // Close · "NOW PLAYING / album" centred · More, the icons' edges on the gutter.
             Row(Modifier.fillMaxWidth().height(RowHeight.single), verticalAlignment = Alignment.CenterVertically) {
@@ -722,14 +746,15 @@ fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
             // the queue opens and closes, so the background never changes colour.
             var body by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
             var glowAt by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-            val glow = C.p.accent
+            val glow = art.accent
             Box(
                 Modifier.weight(1f).fillMaxWidth().testTag("np-body")
                     .onGloballyPositioned { body = it }
                     .drawBehind {
                         glowAt?.let { at ->
                             val r = at.width * 0.85f
-                            drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = 0.24f), glow.copy(alpha = 0f)), at.center, r), r, at.center)
+                            val g = glow.value
+                            drawCircle(Brush.radialGradient(listOf(g.copy(alpha = 0.24f), g.copy(alpha = 0f)), at.center, r), r, at.center)
                         }
                     },
             ) {
@@ -739,7 +764,7 @@ fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
                     }
                 }
             }
-            Controls(state, showQueue, fm, dial) {
+            Controls(state, showQueue, fm, dial, art.deep) {
                 showQueue = !showQueue
                 // Another device's queue is fetched again on opening if the copy here is old.
                 if (showQueue) a.player.queueOpened()
@@ -865,7 +890,7 @@ private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dia
 private val TitleGap = Space.xl
 
 @Composable
-private fun Controls(state: PlayerUi, queueOpen: Boolean, fm: FmUi, dial: Dial, toggleQueue: () -> Unit) {
+private fun Controls(state: PlayerUi, queueOpen: Boolean, fm: FmUi, dial: Dial, deep: State<Color>, toggleQueue: () -> Unit) {
     val a = LocalActions.current
     val pos = position(state)
     var seeking by remember { mutableStateOf<Float?>(null) }
@@ -942,7 +967,7 @@ private fun Controls(state: PlayerUi, queueOpen: Boolean, fm: FmUi, dial: Dial, 
             Box(
                 Modifier.size(72.dp).pressScale(play).shadow(14.dp, CircleShape).clip(CircleShape).background(Color.White).tapClick(play),
                 contentAlignment = Alignment.Center,
-            ) { PlayPauseIcon(state, C.p.bg, 28.dp) }
+            ) { GlidingPlayPauseIcon(state, deep) }
             TapIconButton(onClick = a.player::next, Modifier.size(56.dp)) {
                 Icon(Lu.next, "Next", tint = C.p.text, modifier = Modifier.size(28.dp))
             }
