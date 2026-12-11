@@ -40,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import coil.compose.AsyncImage
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -194,13 +195,18 @@ fun Cover(
         if (url == null) {
             Icon(placeholder, null, tint = C.p.textFaint, modifier = Modifier.fillMaxSize(0.4f))
         } else {
-            val context = LocalContext.current
-            SubcomposeAsyncImage(
-                model = remember(url) { ImageRequest.Builder(context).data(url).transformations(SquareCrop()).build() },
+            // A plain AsyncImage, not a subcomposition per cover: rows coming into a scrolling list
+            // stay cheap. No crop transformation either: ContentScale.Crop in this square box already
+            // shows the centre square, and untransformed covers can stay hardware bitmaps.
+            var failed by remember(url) { mutableStateOf(false) }
+            // A link with no picture behind it: the placeholder over the whole cover, as it has always looked.
+            if (failed) Icon(placeholder, null, tint = C.p.textFaint, modifier = Modifier.fillMaxSize())
+            else AsyncImage(
+                model = url,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
-                error = { Icon(placeholder, null, tint = C.p.textFaint, modifier = Modifier.fillMaxSize(0.4f)) },
+                onError = { failed = true },
             )
         }
     }
