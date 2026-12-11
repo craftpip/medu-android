@@ -15,17 +15,6 @@ import org.junit.Test
 @org.robolectric.annotation.Config(sdk = [34], application = android.app.Application::class)
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class SystemControlsTest {
-    @Test fun systemControlsShowALineWithNoDotButKeepTheButtons() {
-        val c = systemControlsCommands()
-        assertFalse(c.contains(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM))
-        assertFalse(c.contains(Player.COMMAND_SEEK_BACK))
-        assertFalse(c.contains(Player.COMMAND_SEEK_FORWARD))
-        for (k in listOf(Player.COMMAND_PLAY_PAUSE, Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_GET_METADATA, Player.COMMAND_GET_CURRENT_MEDIA_ITEM))
-            assertTrue("keeps $k", c.contains(k))
-        // The app's own controller is given everything, seeking included.
-        assertTrue(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.contains(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM))
-    }
-
     @Test fun aSongKeepsItsLengthWhileTheNextLoads() {
         // The player's own length wins once it knows it.
         assertEquals(213_950L, sessionDuration(null, 213_950L, 214_000L))

@@ -278,10 +278,9 @@ class PlaybackService : MediaSessionService() {
                 override fun onConnect(mediaSession: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
                     val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                         .add(androidx.media3.session.SessionCommand(ECHO_LEAVE, android.os.Bundle.EMPTY)).build()
-                    // The notification's controller also sets what Android's own media controls
-                    // (the shade, the lock screen, Bluetooth) may do: a plain progress line there,
-                    // with no dot to drag. The app's own controller keeps seeking.
-                    val player = if (mediaSession.isMediaNotificationController(controller)) systemControlsCommands() else MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                    // Android's own media controls (the shade, the lock screen) can drag a song's
+                    // bar, so it has its dot; a live station has no seeking (SessionPlayer), so none.
+                    val player = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(mediaSession)
                         .setAvailableSessionCommands(commands).setAvailablePlayerCommands(player).build()
                 }
@@ -904,6 +903,3 @@ internal fun sessionDuration(onAir: OnAirProgress?, player: Long, track: Long?):
 internal fun sessionPosition(onAir: OnAirProgress?, player: Long): Long =
     if (onAir != null && onAir.lengthMs > 0) onAir.positionMs else player
 
-/** What Android's own media controls may do: everything but dragging the bar (it shows as a plain line). */
-internal fun systemControlsCommands(all: Player.Commands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS): Player.Commands =
-    all.buildUpon().removeAll(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, Player.COMMAND_SEEK_BACK, Player.COMMAND_SEEK_FORWARD).build()
