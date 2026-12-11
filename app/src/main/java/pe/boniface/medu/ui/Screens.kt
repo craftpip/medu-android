@@ -110,16 +110,16 @@ import pe.boniface.medu.ui.design.*
 private val Actions.b: MusicBackend get() = backend ?: error("signed out")
 
 @Composable
-private fun playerState() = LocalActions.current.app.player.state.collectAsStateWithLifecycle().value
+private fun playerState(): PagePlayer = pagePlayer()
 
 /** A track list where tapping plays the whole list from that track. */
 @Composable
 private fun trackClick(list: List<Track>, source: PlaybackSource? = null): (Int) -> Unit {
     val a = LocalActions.current
-    val p = playerState()
     return { i ->
         val t = list[i]
-        if (p.track?.id == t.id) a.player.toggle() else a.player.play(list, i, source = source)
+        // Read when tapped: the list doesn't need to recompose for every change in the player.
+        if (a.player.state.value.track?.id == t.id) a.player.toggle() else a.player.play(list, i, source = source)
     }
 }
 
@@ -150,7 +150,7 @@ fun HomeScreen() {
         if (medu) runCatching { a.b.devices() }.getOrDefault(emptyList()) else emptyList()
     }
     val allDevices = (devicesState as? Load.Ready)?.value.orEmpty()
-    val resumeNow = if (p.track != null || allDevices.any { it.playing != null }) null
+    val resumeNow = if (p.trackId != null || allDevices.any { it.playing != null }) null
     else allDevices.filter { it.resume != null }.maxByOrNull { it.lastSeen ?: 0.0 }
     // On a MĒDU Server the Suggestions shelf becomes the server's personal "For you" picks.
     val disliked by a.app.disliked.collectAsStateWithLifecycle()
@@ -227,7 +227,7 @@ fun HomeScreen() {
                             // A song here starts a mix from it, as on the Mix page.
                             itemsIndexed(picks.take(SUGGESTION_ROWS), key = { i, _ -> "s$i" }) { _, t ->
                                 FadeIn {
-                                    TrackRow(t, p.track?.id == t.id, p.isPlaying, { a.playStation(t.id, t.title, seed = t) }, { a.trackMenu = TrackMenu(t) })
+                                    TrackRow(t, p.trackId == t.id, p.isPlaying, { a.playStation(t.id, t.title, seed = t) }, { a.trackMenu = TrackMenu(t) })
                                 }
                             }
                         }
@@ -573,8 +573,8 @@ fun TracksScreen() {
                     }
                 }
                 itemsIndexed(tracks, key = { i, t -> "$i-${t.id}" }) { i, t ->
-                    TrackRow(t, p.track?.id == t.id, p.isPlaying, {
-                        if (p.track?.id == t.id) a.player.toggle() else a.player.play(tracks.toList(), i, source = PlaybackSource("Library", "Tracks"))
+                    TrackRow(t, p.trackId == t.id, p.isPlaying, {
+                        if (p.trackId == t.id) a.player.toggle() else a.player.play(tracks.toList(), i, source = PlaybackSource("Library", "Tracks"))
                     }, { a.trackMenu = TrackMenu(t) })
                 }
             }
@@ -658,7 +658,7 @@ fun CollectionScreen(id: String, playlist: Boolean) {
                         SubHeader("Disc ${t.disc}")
                     }
                     TrackRow(
-                        t, p.track?.id == t.id, p.isPlaying, { click(i) },
+                        t, p.trackId == t.id, p.isPlaying, { click(i) },
                         { a.trackMenu = TrackMenu(t, if (playlist) id else null) { Memo.drop(key); Memo.drop("playlists"); retry() } },
                         number = if (playlist) null else t.number ?: (i + 1),
                         showArt = playlist,
@@ -734,7 +734,7 @@ fun ArtistScreen(id: String) {
                     item(key = "songs") { SectionHeader("Songs") }
                     itemsIndexed(ar.tracks, key = { i, t -> "t$i-${t.id}" }) { i, t ->
                         TrackRow(
-                            t, p.track?.id == t.id, p.isPlaying, { click(i) }, { a.trackMenu = TrackMenu(t) },
+                            t, p.trackId == t.id, p.isPlaying, { click(i) }, { a.trackMenu = TrackMenu(t) },
                             subtitle = listOf(t.artist.takeIf { it != ar.artist.title }.orEmpty(), t.album).filter { it.isNotEmpty() }.joinToString(" · "),
                         )
                     }
@@ -775,7 +775,7 @@ fun SimilarScreen(id: String, title: String) {
                     PlayShuffle({ a.player.play(list, source = PlaybackSource("Similar to", title)) }, { a.player.play(list, shuffle = true, source = PlaybackSource("Similar to", title)) }, Modifier.padding(Gutter, Space.s, Gutter, Space.s))
                 }
                 itemsIndexed(list, key = { i, t -> "$i-${t.id}" }) { i, t ->
-                    TrackRow(t, p.track?.id == t.id, p.isPlaying, { a.player.play(list, i, source = PlaybackSource("Similar to", title)) }, { a.trackMenu = TrackMenu(t) })
+                    TrackRow(t, p.trackId == t.id, p.isPlaying, { a.player.play(list, i, source = PlaybackSource("Similar to", title)) }, { a.trackMenu = TrackMenu(t) })
                 }
             }
         }
@@ -882,7 +882,7 @@ fun SearchScreen() {
                     val list = vibe
                     item(key = "vibe") { SectionHeader("Sounds like “${query.trim()}”", first = first) }
                     itemsIndexed(list, key = { _, t -> "v" + t.id }) { i, t ->
-                        TrackRow(t, p.track?.id == t.id, p.isPlaying, { saveRecent(query); a.player.play(list, i, source = PlaybackSource("Search", query.trim())) }, { a.trackMenu = TrackMenu(t) })
+                        TrackRow(t, p.trackId == t.id, p.isPlaying, { saveRecent(query); a.player.play(list, i, source = PlaybackSource("Search", query.trim())) }, { a.trackMenu = TrackMenu(t) })
                     }
                 }
                 // On a MĒDU Server every search is also a radio (whatever sounds like the words), with
@@ -907,7 +907,7 @@ fun SearchScreen() {
                     if (s.tracks.isNotEmpty()) {
                         item { SectionHeader("Tracks", first = lead == 4) }
                         itemsIndexed(s.tracks, key = { _, t -> "t" + t.id }) { i, t ->
-                            TrackRow(t, p.track?.id == t.id, p.isPlaying, { saveRecent(query); a.player.play(s.tracks, i, source = PlaybackSource("Search", query.trim())) }, { a.trackMenu = TrackMenu(t) })
+                            TrackRow(t, p.trackId == t.id, p.isPlaying, { saveRecent(query); a.player.play(s.tracks, i, source = PlaybackSource("Search", query.trim())) }, { a.trackMenu = TrackMenu(t) })
                         }
                     }
                     // Descriptions on a MĒDU Server: tracks that sound like it, after the regular matches (UI-SPEC V9).
@@ -944,7 +944,7 @@ fun FavoritesScreen() {
                 else LazyColumn(contentPadding = PaddingValues(bottom = Space.xl + LocalChromePad.current)) {
                     item { PlayShuffle({ a.player.play(f.tracks, source = PlaybackSource("Library", "Favorites")) }, { a.player.play(f.tracks, shuffle = true, source = PlaybackSource("Library", "Favorites")) }, Modifier.padding(Gutter, Space.s, Gutter, Space.s)) }
                     itemsIndexed(f.tracks, key = { _, t -> t.id }) { i, t ->
-                        TrackRow(t, p.track?.id == t.id, p.isPlaying, { a.player.play(f.tracks, i, source = PlaybackSource("Library", "Favorites")) }, { a.trackMenu = TrackMenu(t) { retry() } })
+                        TrackRow(t, p.trackId == t.id, p.isPlaying, { a.player.play(f.tracks, i, source = PlaybackSource("Library", "Favorites")) }, { a.trackMenu = TrackMenu(t) { retry() } })
                     }
                 }
                 else -> {
@@ -1098,7 +1098,7 @@ fun RadioScreen() {
                 for (s in sections) {
                     item(key = "title-${s.title}") { SectionHeader(s.title, first = s === sections.first() && !medu && mine.isEmpty()) }
                     items(s.tracks, key = { t -> "${s.title}-${t.id}" }) { t ->
-                        TrackRow(t, p.track?.id == t.id, p.isPlaying, { a.playStation(t.id, t.title, seed = t) }, { a.trackMenu = TrackMenu(t) })
+                        TrackRow(t, p.trackId == t.id, p.isPlaying, { a.playStation(t.id, t.title, seed = t) }, { a.trackMenu = TrackMenu(t) })
                     }
                 }
             }
@@ -1119,7 +1119,7 @@ fun HistoryScreen() {
             if (list.isEmpty()) Message(Icons.Rounded.History, "Tracks you play appear here")
             else LazyColumn(contentPadding = PaddingValues(bottom = Space.xl + LocalChromePad.current)) {
                 itemsIndexed(list, key = { i, t -> "$i-${t.id}" }) { i, t ->
-                    TrackRow(t, p.track?.id == t.id, p.isPlaying, { a.player.play(list, i, source = PlaybackSource("Library", "History")) }, { a.trackMenu = TrackMenu(t) })
+                    TrackRow(t, p.trackId == t.id, p.isPlaying, { a.player.play(list, i, source = PlaybackSource("Library", "History")) }, { a.trackMenu = TrackMenu(t) })
                 }
             }
         }

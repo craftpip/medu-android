@@ -82,6 +82,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import pe.boniface.medu.MeduApp
 import pe.boniface.medu.app.AppContainer
@@ -588,20 +589,22 @@ private fun Shell(app: AppContainer) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val actions = remember { Actions(nav, app, scope, snackbar) }
-    val player by app.player.state.collectAsStateWithLifecycle()
-    val shownPlayer = lastWithTrack(player)
+    // Only whether something is playing: the shell doesn't recompose for each change in the player.
+    // The mini player and Now Playing read the player themselves ([ShownPlayer]), at once.
+    val hasTrack by remember(app) { app.player.state.map { it.track != null }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(app.player.state.value.track != null)
     // Switching which device plays can leave a moment with no track (this phone stops before the
     // other device's state arrives). The mini player stays through such a gap instead of sliding
     // out and back in, which moved everything above it twice.
     var hadTrack by remember { mutableStateOf(false) }
-    LaunchedEffect(player.track != null) {
-        if (player.track != null) hadTrack = true
+    LaunchedEffect(hasTrack) {
+        if (hasTrack) hadTrack = true
         else {
             kotlinx.coroutines.delay(3_000)
             hadTrack = false
         }
     }
-    val miniShown = player.track != null || hadTrack
+    val miniShown = hasTrack || hadTrack
     val backend by app.backend.collectAsStateWithLifecycle()
 
     // A new server or library means every cached page is stale.
@@ -663,7 +666,7 @@ private fun Shell(app: AppContainer) {
                 EchoBanners()
                 // The exit animation draws the last state that had a track, not an empty box (UI-SPEC V12).
                 AnimatedVisibility(miniShown, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
-                    MiniPlayer(shownPlayer) { actions.nowPlaying = true }
+                    ShownPlayer(app) { MiniPlayer(it) { actions.nowPlaying = true } }
                 }
                 }
             }
@@ -686,18 +689,18 @@ private fun Shell(app: AppContainer) {
                 }
             }
             AnimatedVisibility(
-                actions.nowPlaying && player.track != null,
+                actions.nowPlaying && hasTrack,
                 enter = slideInVertically(tween(340)) { it } + fadeIn(tween(200)),
                 exit = slideOutVertically(tween(280)) { it } + fadeOut(tween(250)),
             ) {
-                NowPlaying(shownPlayer) { actions.nowPlaying = false }
+                ShownPlayer(app) { NowPlaying(it) { actions.nowPlaying = false } }
             }
             // A small pill that never blocks: it has no touch handling of its own (Material's
             // snackbar surface swallows taps), so whatever is under it still works.
             // Notes float just above the mini player (or the tab bar, with nothing playing), and
             // above the keyboard while it is up; over Now Playing, just above the system bar.
             val noteInsets = androidx.compose.foundation.layout.WindowInsets.ime.union(
-                if (actions.nowPlaying && player.track != null) androidx.compose.foundation.layout.WindowInsets.navigationBars
+                if (actions.nowPlaying && hasTrack) androidx.compose.foundation.layout.WindowInsets.navigationBars
                 else androidx.compose.foundation.layout.WindowInsets(bottom = chromePad + tabsPad)
             )
             actions.busy?.let { note ->
@@ -736,6 +739,13 @@ fun lastWithTrack(state: PlayerUi): PlayerUi {
     val last = remember { arrayOf(state) }
     if (state.track != null) last[0] = state
     return if (state.track != null) state else last[0]
+}
+
+/** The player's state (the last one with a song, see [lastWithTrack]), read here rather than by the whole shell. */
+@Composable
+private fun ShownPlayer(app: AppContainer, content: @Composable (PlayerUi) -> Unit) {
+    val player by app.player.state.collectAsStateWithLifecycle()
+    content(lastWithTrack(player))
 }
 
 /** The server rejected this sign-in (a 401 anywhere): asked once, from one place, instead of an error per screen. */

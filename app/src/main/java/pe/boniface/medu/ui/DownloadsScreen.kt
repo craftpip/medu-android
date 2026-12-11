@@ -1,5 +1,7 @@
 package pe.boniface.medu.ui
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import pe.boniface.medu.data.PlaybackSource
 import androidx.compose.ui.platform.testTag
 import pe.boniface.medu.ui.design.*
@@ -56,6 +58,22 @@ import pe.boniface.medu.data.Track
 import pe.boniface.medu.data.humanSize
 
 /** Which tracks are downloaded or on their way, for the markers on track rows. */
+/** What a page shows of the player: which song is current, and whether it plays. */
+@Immutable
+data class PagePlayer(val trackId: String?, val isPlaying: Boolean)
+
+/**
+ * The player as pages need it. Only a change of song or of playing recomposes a page; every such
+ * change (here or pushed from another device) comes through at once.
+ */
+@Composable
+fun pagePlayer(): PagePlayer {
+    val player = LocalActions.current.app.player
+    return remember(player) {
+        player.state.map { PagePlayer(it.track?.id, it.isPlaying) }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(PagePlayer(player.state.value.track?.id, player.state.value.isPlaying)).value
+}
+
 /** The marks for songs [done] downloading and those in [jobs], waiting or under way. */
 fun downloadMarks(done: Set<String>, jobs: List<pe.boniface.medu.data.DownloadJob>) = DownloadMarks(done, jobs.mapTo(HashSet()) { it.track.id })
 
@@ -144,7 +162,7 @@ fun DownloadsScreen(root: Boolean = false) {
         val q = filter.trim()
         if (q.isEmpty()) tracks else tracks.filter { t -> listOf(t.title, t.artist, t.album).any { it.contains(q, ignoreCase = true) } }
     }
-    val p = a.app.player.state.collectAsStateWithLifecycle().value
+    val p = pagePlayer()
     Column(Modifier.fillMaxSize()) {
         TopBar(if (root) "Downloaded" else "Downloads", if (root) null else ({ a.nav.back() })) {
             if (root) IconButton(onClick = { a.nav.go(Route.Settings) }) { Icon(Icons.Rounded.Settings, "Settings", tint = C.p.textDim) }
@@ -180,8 +198,8 @@ fun DownloadsScreen(root: Boolean = false) {
                 }
                 itemsIndexed(shown, key = { _, t -> t.id }) { i, t ->
                     TrackRow(
-                        t, p.track?.id == t.id, p.isPlaying,
-                        { if (p.track?.id == t.id) a.player.toggle() else a.player.play(shown, i, source = PlaybackSource("Library", "Downloads")) },
+                        t, p.trackId == t.id, p.isPlaying,
+                        { if (a.player.state.value.track?.id == t.id) a.player.toggle() else a.player.play(shown, i, source = PlaybackSource("Library", "Downloads")) },
                         { a.trackMenu = TrackMenu(t) },
                     )
                 }
