@@ -7,6 +7,7 @@ import pe.boniface.medu.ui.design.Gutter
 import pe.boniface.medu.ui.design.fadeBottom
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.border
@@ -699,6 +700,8 @@ private fun Shell(app: AppContainer) {
             // snackbar surface swallows taps), so whatever is under it still works.
             // Notes float just above the mini player (or the tab bar, with nothing playing), and
             // above the keyboard while it is up; over Now Playing, just above the system bar.
+            // No notes over the open player.
+            val playerOpen = actions.nowPlaying && hasTrack
             val noteInsets = androidx.compose.foundation.layout.WindowInsets.ime.union(
                 if (actions.nowPlaying && hasTrack) androidx.compose.foundation.layout.WindowInsets.navigationBars
                 else androidx.compose.foundation.layout.WindowInsets(bottom = chromePad + tabsPad)
@@ -706,13 +709,16 @@ private fun Shell(app: AppContainer) {
             actions.busy?.let { note ->
                 BusyPill(
                     note,
-                    Modifier.align(Alignment.BottomCenter).windowInsetsPadding(noteInsets).padding(bottom = Space.s),
+                    Modifier.align(Alignment.BottomCenter).windowInsetsPadding(noteInsets).padding(bottom = Space.s)
+                        .alpha(if (playerOpen) 0f else 1f),
                 )
             }
             SnackbarHost(
                 snackbar,
                 Modifier.align(Alignment.BottomCenter).testTag("snackbar")
-                    .windowInsetsPadding(noteInsets).padding(bottom = Space.s),
+                    .windowInsetsPadding(noteInsets).padding(bottom = Space.s)
+                    // Not over the player: the note still runs its time unseen, so it isn't shown late.
+                    .alpha(if (playerOpen) 0f else 1f),
             ) { data ->
                 Text(
                     data.visuals.message, color = C.p.text, style = Typo.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
