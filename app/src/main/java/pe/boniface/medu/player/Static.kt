@@ -232,6 +232,10 @@ class StaticPlayer(private val log: Boolean) {
     /** Where music plays (the output the listener picked), so the static is heard there too. */
     fun setDevice(d: android.media.AudioDeviceInfo?) { device = d }
 
+    @Volatile private var gain = 1f
+    /** The picked output's own volume (see OutputVolume), on top of the level. */
+    fun setGain(g: Float) { gain = g.coerceIn(0f, 1f) }
+
     fun close() {
         closed = true
         synchronized(lock) { lock.notifyAll() }
@@ -267,6 +271,7 @@ class StaticPlayer(private val log: Boolean) {
         val block = FloatArray(frames * 2)
         var playing = false
         var usedDevice: android.media.AudioDeviceInfo? = null
+        var usedGain = -1f
         var sum = 0.0
         var counted = 0
         var failures = 0
@@ -282,7 +287,7 @@ class StaticPlayer(private val log: Boolean) {
                     synchronized(lock) { if (target <= 0f && !closed) lock.wait(1000) }
                     continue
                 }
-                val t = track ?: build(rate).also { track = it; usedDevice = null }
+                val t = track ?: build(rate).also { track = it; usedDevice = null; usedGain = -1f }
                 if (t == null) {
                     // No track to play on (the audio server restarting, say): try again shortly.
                     Thread.sleep(500)
@@ -291,6 +296,10 @@ class StaticPlayer(private val log: Boolean) {
                 if (usedDevice !== device) {
                     usedDevice = device
                     t.preferredDevice = usedDevice
+                }
+                if (usedGain != gain) {
+                    usedGain = gain
+                    t.setVolume(usedGain)
                 }
                 noise.tune(place, stirred.getAndSet(0) / 1000f)
                 noise.fill(block, frames, want)

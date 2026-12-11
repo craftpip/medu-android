@@ -1170,6 +1170,19 @@ private fun RemoteVolume(r: pe.boniface.medu.connect.RemoteState) {
  */
 @Composable
 private fun LocalVolume() {
+    val out = LocalActions.current.app.output
+    val offRoute by out.offRoute.collectAsStateWithLifecycle()
+    if (offRoute) {
+        // Android's media volume belongs to another output: this one's own volume.
+        val level by out.level.collectAsStateWithLifecycle()
+        var dragging by remember { mutableStateOf<Float?>(null) }
+        fun set(f: Float) = out.set((f * out.steps).roundToInt())
+        VolumeRow(dragging ?: (level.toFloat() / out.steps), onSeek = { dragging = it; set(it) }) {
+            dragging?.let(::set)
+            dragging = null
+        }
+        return
+    }
     val context = androidx.compose.ui.platform.LocalContext.current
     val am = remember { context.getSystemService(AudioManager::class.java) }
     val max = remember { am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }

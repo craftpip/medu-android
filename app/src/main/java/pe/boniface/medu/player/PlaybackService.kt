@@ -144,11 +144,19 @@ class PlaybackService : MediaSessionService() {
         crossfader = Crossfader(
             player, tail, app, main,
             levelOf = { item -> normalLevel(item?.let(PlayerConnection::trackOf)) },
-            outer = { app.fm.music.value * app.fm.duck.value },
+            outer = { app.fm.music.value * app.fm.duck.value * app.output.gain.value },
             onLevel = { reporter?.applyGain() },
         )
         main.launch { app.preferredOutput.collect { noise.setDevice(it); over.setPreferredAudioDevice(it); tail.setPreferredAudioDevice(it) } }
         main.launch { app.fm.music.collect { reporter?.applyGain() } }
+        // The picked output's own volume (see OutputVolume): every sound here follows it at once.
+        main.launch {
+            app.output.gain.collect { g ->
+                reporter?.applyGain()
+                app.fm.outputGainChanged()
+                noise.setGain(g)
+            }
+        }
         main.launch { app.fm.duck.collect { reporter?.applyGain() } }
         player.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -230,6 +238,11 @@ class PlaybackService : MediaSessionService() {
         val fmPlayer = SessionPlayer(player, app)
         // Going live or off changes which buttons work (Next scans, the seek bar is gone).
         main.launch { app.fm.ui.map { it.live }.distinctUntilChanged().collect { fmPlayer.commandsChanged() } }
+        // Playing through an output that isn't Android's media output: the session's volume is
+        // that output's own, so the volume keys (on the lock screen too) and the system slider
+        // turn it, not the output Android would have used.
+        main.launch { app.output.offRoute.collect { fmPlayer.commandsChanged(); fmPlayer.deviceChanged() } }
+        main.launch { app.output.level.collect { fmPlayer.deviceChanged() } }
         session = MediaSession.Builder(this, fmPlayer)
             .setSessionActivity(open)
             // Wide covers (e.g. video thumbnails) show as their centre square everywhere.
@@ -538,10 +551,11 @@ class PlaybackService : MediaSessionService() {
 
         /**
          * The loudness level, times how far FM turns the music up under its static, times how far
-         * it is turned down under an over item, times how far it has come in over a crossfade.
+         * it is turned down under an over item, times how far it has come in over a crossfade, times
+         * the picked output's own volume.
          */
         fun applyGain() {
-            player.volume = normalLevel(current) * app.fm.music.value * app.fm.duck.value * (crossfader?.incoming ?: 1f)
+            player.volume = normalLevel(current) * app.fm.music.value * app.fm.duck.value * (crossfader?.incoming ?: 1f) * app.output.gain.value
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -625,6 +639,11 @@ private class SessionPlayer(private val exo: ExoPlayer, private val app: pe.boni
             override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
                 if (app.fm.isLive) android.os.Handler(android.os.Looper.getMainLooper()).post { commandsChanged() }
             }
+
+            // The other output's media volume moved: the session goes on showing the picked one's.
+            override fun onDeviceVolumeChanged(volume: Int, muted: Boolean) {
+                if (app.output.offRoute.value) android.os.Handler(android.os.Looper.getMainLooper()).post { deviceChanged() }
+            }
         })
     }
 
@@ -639,7 +658,12 @@ private class SessionPlayer(private val exo: ExoPlayer, private val app: pe.boni
     }
 
     override fun getAvailableCommands(): Player.Commands {
-        val commands = super.getAvailableCommands()
+        val commands = super.getAvailableCommands().let {
+            if (!app.output.offRoute.value) it else it.buildUpon().addAll(
+                Player.COMMAND_GET_DEVICE_VOLUME, Player.COMMAND_SET_DEVICE_VOLUME, Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS,
+                Player.COMMAND_ADJUST_DEVICE_VOLUME, Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS,
+            ).build()
+        }
         if (!app.fm.isLive) return commands
         return commands.buildUpon()
             .addAll(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
@@ -655,6 +679,37 @@ private class SessionPlayer(private val exo: ExoPlayer, private val app: pe.boni
         val events = Player.Events(androidx.media3.common.FlagSet.Builder().add(Player.EVENT_AVAILABLE_COMMANDS_CHANGED).build())
         for (l in listeners) {
             l.onAvailableCommandsChanged(commands)
+            l.onEvents(this, events)
+        }
+    }
+
+    /**
+     * The picked output's own volume (see OutputVolume) while Android's media volume belongs to
+     * another output. Remote, as far as the system is concerned, so its keys and slider come here.
+     */
+    override fun getDeviceInfo(): androidx.media3.common.DeviceInfo =
+        if (!app.output.offRoute.value) super.getDeviceInfo()
+        else androidx.media3.common.DeviceInfo.Builder(androidx.media3.common.DeviceInfo.PLAYBACK_TYPE_REMOTE).setMaxVolume(app.output.steps).build()
+    override fun getDeviceVolume(): Int = if (app.output.offRoute.value) app.output.level.value else super.getDeviceVolume()
+    override fun isDeviceMuted(): Boolean = if (app.output.offRoute.value) app.output.level.value == 0 else super.isDeviceMuted()
+    override fun setDeviceVolume(volume: Int) = if (app.output.offRoute.value) app.output.set(volume) else super.setDeviceVolume(volume)
+    override fun setDeviceVolume(volume: Int, flags: Int) = if (app.output.offRoute.value) app.output.set(volume) else super.setDeviceVolume(volume, flags)
+    override fun increaseDeviceVolume() { if (app.output.offRoute.value) app.output.step(1) else super.increaseDeviceVolume() }
+    override fun increaseDeviceVolume(flags: Int) { if (app.output.offRoute.value) app.output.step(1) else super.increaseDeviceVolume(flags) }
+    override fun decreaseDeviceVolume() { if (app.output.offRoute.value) app.output.step(-1) else super.decreaseDeviceVolume() }
+    override fun decreaseDeviceVolume(flags: Int) { if (app.output.offRoute.value) app.output.step(-1) else super.decreaseDeviceVolume(flags) }
+
+    /** The output, or its volume, changed: controllers (and the system) learn the new one. */
+    fun deviceChanged() {
+        val info = deviceInfo
+        val volume = deviceVolume
+        val muted = isDeviceMuted
+        val events = Player.Events(
+            androidx.media3.common.FlagSet.Builder().addAll(Player.EVENT_DEVICE_INFO_CHANGED, Player.EVENT_DEVICE_VOLUME_CHANGED).build()
+        )
+        for (l in listeners) {
+            l.onDeviceInfoChanged(info)
+            l.onDeviceVolumeChanged(volume, muted)
             l.onEvents(this, events)
         }
     }

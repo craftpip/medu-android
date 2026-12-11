@@ -174,6 +174,9 @@ class Fm(private val app: AppContainer) {
     /** How far the music is turned up (0 to 1) under the static: the player multiplies its volume by this. */
     val music: StateFlow<Float> = _music
 
+    /** The picked output's own volume changed: the over item follows it (the main player is the service's). */
+    fun outputGainChanged() { overPlayer?.volume = _music.value * app.output.gain.value }
+
     // ---- the dial
     /** Where the needle is (MHz); 0 until the stations have been seen. */
     private var needle = 0f
@@ -879,7 +882,7 @@ class Fm(private val app: AppContainer) {
         ducking += o
         // Its audio comes as any song's does, by its id. Not in the queue: never shown, kept or reported.
         val uri = b.streamUrl(o.id, app.store.settings.value.maxBitrate)
-        op.volume = _music.value
+        op.volume = _music.value * app.output.gain.value
         op.setMediaItem(MediaItem.Builder().setMediaId(o.id).setUri(uri).build(), (from * 1000).toLong())
         op.playWhenReady = false
         op.prepare()
@@ -1239,7 +1242,7 @@ class Fm(private val app: AppContainer) {
             static?.setLevel(hiss)
             _music.value = music
             // An over item is part of the station: it fades with it as the needle moves off.
-            overPlayer?.volume = music
+            overPlayer?.volume = music * app.output.gain.value
             log("levels: static=%.2f music=%.2f (loading=$loading heard=$heard playing=$playing needle=%.2f)".format(java.util.Locale.US, hiss, music, needle))
         }
 

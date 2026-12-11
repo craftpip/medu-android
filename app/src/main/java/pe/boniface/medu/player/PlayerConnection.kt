@@ -157,9 +157,12 @@ class PlayerConnection(private val context: Context, private val app: AppContain
     /**
      * The media session holds [RemoteDevicePlayer] (or is about to): while following another device
      * (its remote device info), and while the account's last state is shown ([idle]: the stand-in then
-     * reports a local device, so its device info can't tell).
+     * reports a local device, so its device info can't tell). This phone's own player reports a
+     * remote device too while it plays through an output that isn't Android's media output (see
+     * OutputVolume), so that alone doesn't mean the stand-in.
      */
-    private fun standIn(c: MediaController): Boolean = idle || c.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
+    private fun standIn(c: MediaController): Boolean =
+        idle || c.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE && (remote != null || !app.output.offRoute.value)
 
     fun position(): Long = connect.position() ?: connect.idle.value?.state?.positionMs ?: controller?.currentPosition ?: 0L
 

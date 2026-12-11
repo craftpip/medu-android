@@ -109,6 +109,8 @@ class AppContainer(
      * system's choice. Applied to this phone's player now and whenever the playback service starts.
      */
     val preferredOutput = kotlinx.coroutines.flow.MutableStateFlow<android.media.AudioDeviceInfo?>(null)
+    /** The picked output's own volume, when Android's media volume belongs to another output. */
+    val output by lazy { pe.boniface.medu.player.OutputVolume(context, preferredOutput, scope) }
     /** This phone's link to Jellyfin's `/socket` (set by the playback service while it runs). */
     @Volatile var remoteLink: pe.boniface.medu.player.RemoteLink? = null
     /** When a remote Play last arrived (elapsed ms): "Play here" checks that the server's push landed. */
