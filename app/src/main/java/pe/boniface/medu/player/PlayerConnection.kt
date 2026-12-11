@@ -118,7 +118,12 @@ class PlayerConnection(private val context: Context, private val app: AppContain
     private var original: List<Track>? = null
 
     private val listener = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) = publish()
+        // The queue is read again only when the player says its items changed (added, removed,
+        // moved or replaced, here or by another device through the session); every other event
+        // (play, pause, buffering, a seek) still publishes at once, with the queue as it was.
+        override fun onEvents(player: Player, events: Player.Events) = publish(
+            queueChanged = events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_MEDIA_METADATA_CHANGED),
+        )
     }
 
     fun connect() {
@@ -697,13 +702,22 @@ class PlayerConnection(private val context: Context, private val app: AppContain
         connect.localPlaying(playerMeant || fmTuning)
     }
 
-    private fun publish() {
+    /** The queue as last read from the controller, and which controller it was read from. */
+    private var readQueue: List<Track> = emptyList()
+    private var readFrom: MediaController? = null
+
+    private fun publish(queueChanged: Boolean = true) {
         val c = controller ?: return
         // While following, or while the account's last state is shown, the media session (and so this
         // controller) shows the stand-in: that isn't this phone's player, so keep the last local state.
-        if (standIn(c)) return
+        if (standIn(c)) {
+            // Changes made meanwhile weren't read: read the queue afresh next time.
+            readFrom = null
+            return
+        }
         refillRadio()
-        val queue = (0 until c.mediaItemCount).mapNotNull { trackOf(c.getMediaItemAt(it)) }
+        val queue = if (!queueChanged && readFrom === c && readQueue.size == c.mediaItemCount) readQueue
+        else (0 until c.mediaItemCount).mapNotNull { trackOf(c.getMediaItemAt(it)) }.also { readQueue = it; readFrom = c }
         connect.setOwnQueue(queue.isNotEmpty())
         localUi = localUi.copy(
             source = localUi.source.takeUnless { queue.isEmpty() || c.currentMediaItem?.let(Fm::fromStation) == true },
