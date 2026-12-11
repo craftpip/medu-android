@@ -630,11 +630,13 @@ private fun Shell(app: AppContainer) {
             Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                 // The page fades away behind the mini player: fully shown down to its top, gone a
-                // little before its bottom, so nothing shows between it and the tab bar. With no
-                // mini player, a short fade at the tab bar. Only the page: not the mini player or tabs.
-                val pageFade = if (chromePad > 0.dp) (chromePad - MiniMargin - Space.s).coerceAtLeast(Space.m) else Space.m
-                val pageFadeInset = if (chromePad > 0.dp) Space.s else 0.dp
-                Box(Modifier.fillMaxSize().fadeBottom(pageFade, pageFadeInset).statusBarsPadding()) {
+                // little before its bottom, so nothing shows between it and the tab bar. Only the
+                // page, not the mini player or tabs; and only while something floats over it, so
+                // with nothing playing the page draws without the extra layer.
+                val fadePage = if (chromePad > 0.dp) {
+                    Modifier.fadeBottom((chromePad - MiniMargin - Space.s).coerceAtLeast(Space.m), Space.s)
+                } else Modifier
+                Box(Modifier.fillMaxSize().then(fadePage).statusBarsPadding()) {
                     CompositionLocalProvider(LocalChromePad provides chromePad) {
                     // Every page in the back stacks keeps its state (scroll position, tabs, filters) while it
                     // is covered by deeper pages, so going back shows it exactly as it was left. A page that

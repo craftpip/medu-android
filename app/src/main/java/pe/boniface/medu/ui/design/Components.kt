@@ -24,7 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -190,17 +190,17 @@ fun TopBar(title: String, onBack: (() -> Unit)?, actions: @Composable RowScope.(
  */
 fun Modifier.fadeBottom(fade: Dp, inset: Dp = Dp(0f), strength: () -> Float = { 1f }): Modifier =
     graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
-        .drawWithContent {
-            drawContent()
-            val s = strength().coerceIn(0f, 1f)
-            if (s <= 0f) return@drawWithContent
+        .drawWithCache {
             val end = size.height - inset.toPx()
             val start = end - fade.toPx()
-            drawRect(
-                Brush.verticalGradient(
-                    0f to Color.Black, 1f to Color.Black.copy(alpha = 1f - s),
-                    startY = start, endY = end,
-                ),
-                blendMode = BlendMode.DstIn,
-            )
+            val full = Brush.verticalGradient(0f to Color.Black, 1f to Color.Transparent, startY = start, endY = end)
+            onDrawWithContent {
+                drawContent()
+                val s = strength().coerceIn(0f, 1f)
+                if (s <= 0f) return@onDrawWithContent
+                val brush = if (s >= 1f) full else Brush.verticalGradient(0f to Color.Black, 1f to Color.Black.copy(alpha = 1f - s), startY = start, endY = end)
+                drawRect(brush, blendMode = BlendMode.DstIn)
+            }
         }
+        // What is masked gets a layer of its own: scrolling re-records that layer, not the mask's.
+        .graphicsLayer()
