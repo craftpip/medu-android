@@ -56,6 +56,9 @@ import pe.boniface.medu.data.Track
 import pe.boniface.medu.data.humanSize
 
 /** Which tracks are downloaded or on their way, for the markers on track rows. */
+/** The marks for songs [done] downloading and those in [jobs], waiting or under way. */
+fun downloadMarks(done: Set<String>, jobs: List<pe.boniface.medu.data.DownloadJob>) = DownloadMarks(done, jobs.mapTo(HashSet()) { it.track.id })
+
 @Immutable
 data class DownloadMarks(val done: Set<String> = emptySet(), val queued: Set<String> = emptySet()) {
     fun state(id: String): DownloadState = when (id) {

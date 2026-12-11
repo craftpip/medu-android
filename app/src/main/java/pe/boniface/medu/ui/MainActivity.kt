@@ -79,6 +79,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import pe.boniface.medu.MeduApp
@@ -606,9 +608,12 @@ private fun Shell(app: AppContainer) {
     LaunchedEffect(backend?.session?.key) { Memo.clear() }
     val signInExpired by app.signIn.expired.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { app.messages.collect { actions.toast(it) } }
-    val entries by app.downloads.entries.collectAsStateWithLifecycle()
-    val jobs by app.downloads.jobs.collectAsStateWithLifecycle()
-    val marks = remember(entries, jobs) { DownloadMarks(entries.keys, jobs.map { it.track.id }.toSet()) }
+    // Which songs are downloaded or waiting, and nothing else: a download's progress (every 256 KB)
+    // doesn't recompose the whole app. Every change to either set still comes through at once.
+    val marks by remember(app) {
+        combine(app.downloads.entries, app.downloads.jobs) { entries, jobs -> downloadMarks(entries.keys, jobs) }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(downloadMarks(app.downloads.entries.value.keys, app.downloads.jobs.value))
 
     BackHandler(enabled = actions.nowPlaying) { actions.nowPlaying = false }
     BackHandler(enabled = !actions.nowPlaying && (nav.stack.size > 1 || nav.tab != Tab.Home)) { nav.back() }
