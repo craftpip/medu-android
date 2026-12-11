@@ -11,6 +11,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.foundation.layout.padding
 import androidx.test.core.app.ApplicationProvider
@@ -108,6 +112,44 @@ class NowPlayingScreenshotTest {
         val volumeSlot = compose.onNodeWithTag("np-volume-space", useUnmergedTree = true).getBoundsInRoot()
         assertEquals(36f, (volumeSlot.bottom - volumeSlot.top).value, 0.1f)
         compose.onNodeWithTag("destination-volume").assertDoesNotExist()
+    }
+
+    /**
+     * The bar and the line under it never change height between a song (playing, buffering, with
+     * an error) and a station, so switching never moves the title or the buttons.
+     */
+    @Test fun barBlockKeepsItsHeightInEveryState() = barBlockSteady()
+
+    /** The same with large text, where a line of times is taller than at the default size. */
+    @Test @Config(fontScale = 1.3f) fun barBlockKeepsItsHeightWithLargeText() = barBlockSteady()
+
+    private fun barBlockSteady() {
+        val station = Fixtures.following().let { it.copy(remote = it.remote!!.copy(fm = pe.boniface.medu.data.TunedStation("fm1", "Bravo", "88.8"))) }
+        val states = listOf(
+            Fixtures.local(),
+            Fixtures.local(playing = false, buffering = true),
+            Fixtures.local(playing = false, error = "Can't play this track (io network connection failed)"),
+            station,
+            Fixtures.following(),
+        )
+        // Every state side by side, each a whole screen, so they are measured in one layout.
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            WithApp(true) {
+                androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.wrapContentWidth(unbounded = true)) {
+                    for (s in states) androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.requiredSize(400.dp, 860.dp)) { NowPlaying(s) {} }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(800)
+        fun tops(tag: String) = compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes()
+            .map { with(compose.density) { it.boundsInRoot.top.toDp() to it.boundsInRoot.height.toDp() } }
+        assertEquals(1, tops("np-live").size)
+        for (tag in listOf("np-bar-block", "np-controls", "np-title")) {
+            val all = tops(tag)
+            assertEquals(states.size, all.size)
+            assertEquals("$tag moved or changed height between states", 1, all.distinct().size)
+        }
     }
 
     @Test fun queueFadeNeverMovesThePlayer() {

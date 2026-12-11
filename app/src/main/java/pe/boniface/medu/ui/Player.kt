@@ -654,7 +654,7 @@ private fun SongSeek(state: PlayerUi) {
             }
             seeking = null
         })
-        Row(Modifier.fillMaxWidth().padding(top = Space.xxs), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(LiveTimes).padding(top = Space.xxs), verticalAlignment = Alignment.CenterVertically) {
             Text(formatTime((frac * dur).toLong()), color = C.p.textDim, style = Typo.labelMedium.copy(fontFeatureSettings = "tnum"), modifier = Modifier.weight(1f))
             // An error shows between the times, in their text size, so it never changes the row's height.
             Box(Modifier.weight(1.4f), contentAlignment = Alignment.Center) {
@@ -946,16 +946,20 @@ private val TitleGap = Space.xl
 private fun Controls(state: PlayerUi, queueOpen: Boolean, fm: FmUi, dial: Dial, deep: State<Color>, toggleQueue: () -> Unit) {
     val a = LocalActions.current
     Column(Modifier.testTag("np-controls").padding(bottom = Space.s)) {
+        // The bar and the line under it are one fixed height whatever shows there (a song's seek
+        // bar and times, a station's live bar, the meter, buffering, an error) and at any text
+        // size, so switching between them never moves the title above or the buttons below.
+        Box(Modifier.fillMaxWidth().height(BarBlock).testTag("np-bar-block")) {
         if (isStation(state, fm)) {
             // While live the whole bar glows, and "98.3 · LIVE" stands in for the times; the meter
             // takes the same place, its line where the bar's is.
             val mhz = animatedMhz(fm.mhz)
-            LiveOrMeter(fm, dial, lineY = SeekHeight / 2, height = SeekHeight + LiveTimes, dialActions().takeIf { state.remote == null }, accent = C.p.accent) {
+            LiveOrMeter(fm, dial, lineY = SeekHeight / 2, height = BarBlock, dialActions().takeIf { state.remote == null }, accent = C.p.accent) {
                 Column(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxWidth().height(SeekHeight), contentAlignment = Alignment.CenterStart) {
                         if (fm.live) LiveBar(fm.loading, state.isPlaying, Color.White.copy(alpha = 0.9f), C.p.accent, C.p.track, 4.dp)
                     }
-                    Row(Modifier.fillMaxWidth().padding(top = Space.xxs), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().height(LiveTimes).padding(top = Space.xxs), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f))
                         Box(Modifier.weight(1.4f), contentAlignment = Alignment.Center) {
                             state.error?.let { Text(it, color = C.p.danger, style = Typo.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) }
@@ -968,6 +972,7 @@ private fun Controls(state: PlayerUi, queueOpen: Boolean, fm: FmUi, dial: Dial, 
                 }
             }
         } else SongSeek(state)
+        }
         // Shuffle · previous · play · next · repeat, spread across the width but kept clear of the
         // screen's edges (the user found them too far out in the corners).
         Row(
@@ -1294,6 +1299,9 @@ private val SeekHeight = 28.dp
 
 /** The times row under the seek bar, which the meter's numbers take over while it shows. */
 private val LiveTimes = 18.dp
+
+/** The bar and its line of times (or "98.3 · LIVE"): the same height in every state. */
+private val BarBlock = SeekHeight + LiveTimes
 
 /** A thin seek bar that thickens while dragged. */
 @Composable
