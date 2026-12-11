@@ -1,5 +1,7 @@
 package pe.boniface.medu.player
 
+import pe.boniface.medu.ui.stationUi
+
 import android.net.Uri
 import android.os.Looper
 import androidx.media3.common.DeviceInfo
@@ -72,7 +74,9 @@ class RemoteDevicePlayer(private val connection: PlayerConnection) : SimpleBaseP
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(t.title)
-                    .setArtist(t.artist)
+                    // On a station, its name under the song too, as the player shows it.
+                    .setArtist(r.fm?.let { fm -> stationUi(fm).name.let { n -> if (t.artist.isBlank()) n else "${t.artist} · $n" } } ?: t.artist)
+                    .setStation(r.fm?.let { stationUi(it).name })
                     .setAlbumTitle(t.album)
                     // "Living-room PC" under the title, where Android shows the subtitle.
                     .setSubtitle("On ${r.device.name}")
@@ -80,10 +84,12 @@ class RemoteDevicePlayer(private val connection: PlayerConnection) : SimpleBaseP
                     .build()
             )
             .build()
+        // Tuned to a station: live, with no length (no progress bar in the notification).
         val data = MediaItemData.Builder(t.id)
             .setMediaItem(item)
-            .setDurationUs(if (t.durationMs > 0) t.durationMs * 1000 else androidx.media3.common.C.TIME_UNSET)
+            .setDurationUs(if (t.durationMs > 0 && r.fm == null) t.durationMs * 1000 else androidx.media3.common.C.TIME_UNSET)
             .setIsSeekable(r.fm == null)
+            .apply { if (r.fm != null) setIsDynamic(true).setLiveConfiguration(MediaItem.LiveConfiguration.Builder().build()) }
             .build()
         return b
             .setPlaylist(ImmutableList.of(data))

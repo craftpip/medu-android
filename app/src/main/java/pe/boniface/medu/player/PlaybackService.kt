@@ -245,8 +245,25 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val fmPlayer = SessionPlayer(player, app)
-        // Going live or off changes which buttons work (Next scans, the seek bar is gone).
-        main.launch { app.fm.ui.map { it.live }.distinctUntilChanged().collect { fmPlayer.commandsChanged() } }
+        // Going live or off changes which buttons work (Next scans, the seek bar is gone), and a
+        // live station has no length and its name under the song (see SessionPlayer).
+        main.launch {
+            app.fm.ui.map { it.live to it.name }.distinctUntilChanged().collect {
+                fmPlayer.commandsChanged()
+                fmPlayer.liveChanged()
+            }
+        }
+        // The status bar icon says what plays: a Radio station, a Mix, or anything else.
+        setMediaNotificationProvider(notifications)
+        main.launch {
+            combine(app.fm.ui.map { it.live }, app.player.state) { _, _ -> smallIcon() }
+                .distinctUntilChanged()
+                .collect { icon ->
+                    if (notifications.icon == icon) return@collect
+                    notifications.icon = icon
+                    session?.let { onUpdateNotification(it, false) }
+                }
+        }
         // Playing through an output that isn't Android's media output: the session's volume is
         // that output's own, so the volume keys (on the lock screen too) and the system slider
         // turn it, not the output Android would have used.
@@ -370,6 +387,41 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+
+    /**
+     * The media notification, with a status bar icon for what plays: the Radio icon on a station
+     * (this phone's, or the one the device it controls is tuned to), the Mix icon in a Mix, and
+     * the app's own otherwise. White on transparent, as small icons must be.
+     */
+    private inner class KindIcons : androidx.media3.session.MediaNotification.Provider {
+        private val inner by lazy { androidx.media3.session.DefaultMediaNotificationProvider(this@PlaybackService) }
+        var icon = pe.boniface.medu.R.drawable.ic_notification
+
+        override fun createNotification(
+            mediaSession: MediaSession,
+            customLayout: com.google.common.collect.ImmutableList<androidx.media3.session.CommandButton>,
+            actionFactory: androidx.media3.session.MediaNotification.ActionFactory,
+            onNotificationChangedCallback: androidx.media3.session.MediaNotification.Provider.Callback,
+        ): androidx.media3.session.MediaNotification {
+            inner.setSmallIcon(icon)
+            return inner.createNotification(mediaSession, customLayout, actionFactory, onNotificationChangedCallback)
+        }
+
+        override fun handleCustomCommand(session: MediaSession, action: String, extras: android.os.Bundle): Boolean =
+            inner.handleCustomCommand(session, action, extras)
+    }
+
+    private val notifications by lazy { KindIcons() }
+
+    private fun smallIcon(): Int {
+        val s = app.player.state.value
+        val station = app.fm.isLive || s.remote?.fm != null || (s.remote == null && s.resume?.fm != null)
+        return when {
+            station -> pe.boniface.medu.R.drawable.ic_notification_radio
+            s.radio || s.source?.kind == "Mix" -> pe.boniface.medu.R.drawable.ic_notification_mix
+            else -> pe.boniface.medu.R.drawable.ic_notification
+        }
+    }
 
     /** When local playback last paused (elapsed ms). */
     private var pausedAt = 0L
@@ -683,6 +735,36 @@ private class SessionPlayer(private val exo: ExoPlayer, private val app: pe.boni
     }
 
     override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
+
+    // A live station has no length and can't be seeked: the notification, the lock screen and
+    // Android's media controls show no progress bar (the platform session gets no DURATION).
+    // The app reads its own track lengths, so its screens are unchanged.
+    override fun getDuration(): Long = if (app.fm.isLive) C.TIME_UNSET else super.getDuration()
+    override fun getContentDuration(): Long = if (app.fm.isLive) C.TIME_UNSET else super.getContentDuration()
+    override fun isCurrentMediaItemLive(): Boolean = app.fm.isLive || super.isCurrentMediaItemLive()
+    override fun isCurrentMediaItemDynamic(): Boolean = app.fm.isLive || super.isCurrentMediaItemDynamic()
+    override fun isCurrentMediaItemSeekable(): Boolean = !app.fm.isLive && super.isCurrentMediaItemSeekable()
+
+    /** On a live station, the line under the song also names the station ("Artist · 92.3 Bravo"), as the player shows it. */
+    override fun getMediaMetadata(): androidx.media3.common.MediaMetadata {
+        val all = super.getMediaMetadata()
+        if (!app.fm.isLive) return all
+        // No length from the metadata either (the platform session would take it instead).
+        val m = if (all.durationMs == null) all else all.buildUpon().setDurationMs(null).build()
+        val name = app.fm.ui.value.name.takeIf { it.isNotBlank() } ?: return m
+        val artist = m.artist?.toString()?.takeIf { it.isNotBlank() }
+        return m.buildUpon().setArtist(if (artist == null) name else "$artist · $name").setStation(name).build()
+    }
+
+    /** Went live or off, or to another station: controllers read the length and the lines again. */
+    fun liveChanged() {
+        val metadata = mediaMetadata
+        val events = Player.Events(androidx.media3.common.FlagSet.Builder().add(Player.EVENT_MEDIA_METADATA_CHANGED).build())
+        for (l in listeners) {
+            l.onMediaMetadataChanged(metadata)
+            l.onEvents(this, events)
+        }
+    }
 
     /** FM went live or off: controllers learn which buttons work now. */
     fun commandsChanged() {
