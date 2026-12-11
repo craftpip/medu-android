@@ -29,6 +29,13 @@ android {
         }
     }
     buildTypes {
+        // A second copy beside the usual one, to try another server (plain Jellyfin, say) at the
+        // same time: its own id, name, settings and sign-in.
+        create("side") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".side"
+            matchingFallbacks += "debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
