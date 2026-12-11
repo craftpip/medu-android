@@ -169,6 +169,8 @@ class NowPlayingScreenshotTest {
     @Test fun queueLocal() = queue("local", Fixtures.local().copy(queue = listOf(Fixtures.song, Fixtures.next, Fixtures.long, Fixtures.noArt)))
     @Test fun queueLocalOnlyCurrent() = queue("local-only-current", Fixtures.local().copy(queue = listOf(Fixtures.song)))
     @Test fun queueFollowingBeforeFetch() = queue("following-before-fetch", Fixtures.following())
+    /** More than fits: the rows fade out at the bottom instead of being cut off. */
+    @Test fun queueLong() = queue("local-long", Fixtures.local().copy(queue = listOf(Fixtures.song) + List(16) { i -> listOf(Fixtures.next, Fixtures.long, Fixtures.noArt)[i % 3] }))
     @Test fun queueLight() = queue("local-light", Fixtures.local().copy(queue = listOf(Fixtures.song, Fixtures.next)), dark = false)
 
     /** The heart is centred on title + artist, and art, title and heart stay put in every state. */

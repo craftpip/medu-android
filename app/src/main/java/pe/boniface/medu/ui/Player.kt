@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.derivedStateOf
 import kotlinx.coroutines.launch
 import pe.boniface.medu.data.Track
 import pe.boniface.medu.data.TunedStation
@@ -1319,7 +1320,7 @@ internal fun QueueView(state: PlayerUi, fm: FmUi = FmUi()) {
         }
         return
     }
-    LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
+    LazyColumn(state = list, modifier = Modifier.fillMaxSize().queueFade(list), contentPadding = PaddingValues(bottom = QueueFade)) {
         item { QueueHeading("Now Playing") }
         state.track?.let { t ->
             // One key for whatever is playing: on Next or Previous the row changes in place,
@@ -1373,6 +1374,20 @@ internal fun QueueView(state: PlayerUi, fm: FmUi = FmUi()) {
     }
 }
 
+/**
+ * How far the queue fades out above the seek bar. The list ends with as much space, so its last
+ * row comes clear of the fade when scrolled to the end.
+ */
+private val QueueFade = 40.dp
+
+/** The queue's rows fade out at its bottom edge while there is more of it below, instead of being cut off. */
+@Composable
+private fun Modifier.queueFade(list: androidx.compose.foundation.lazy.LazyListState): Modifier {
+    val more by remember(list) { derivedStateOf { list.canScrollForward } }
+    val strength by androidx.compose.animation.core.animateFloatAsState(if (more) 1f else 0f, label = "queue fade")
+    return fadeBottom(QueueFade) { strength }
+}
+
 /** A key for each song coming up that stays the same as the queue moves on. */
 internal fun upcomingKeys(tracks: List<pe.boniface.medu.data.Track>): List<String> {
     val seen = HashMap<String, Int>()
@@ -1402,7 +1417,7 @@ private fun RemoteQueue(state: PlayerUi, r: pe.boniface.medu.connect.RemoteState
     val a = LocalActions.current
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
+    LazyColumn(state = list, modifier = Modifier.fillMaxSize().queueFade(list), contentPadding = PaddingValues(bottom = QueueFade)) {
         item { QueueHeading("Now Playing") }
         state.track?.let { t -> item(key = "rnow") { QueueRow(t, current = true, playing = state.isPlaying, dim = false, onClick = a.player::toggle, onMore = { a.trackMenu = TrackMenu(t) }) } }
         // The same header as here, without Clear (the other device edits its own queue).

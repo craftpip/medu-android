@@ -24,7 +24,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -177,3 +181,26 @@ fun TopBar(title: String, onBack: (() -> Unit)?, actions: @Composable RowScope.(
         actions()
     }
 }
+
+/**
+ * Fades what this draws out to transparent at its bottom: fully shown down to [fade] above
+ * [inset], gone by [inset] above the bottom edge. An alpha mask rather than a colour laid on top,
+ * so it works over any background (the player's art-tinted one). [strength] (0–1) eases it in and
+ * out, for a fade only while there is more below.
+ */
+fun Modifier.fadeBottom(fade: Dp, inset: Dp = Dp(0f), strength: () -> Float = { 1f }): Modifier =
+    graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val s = strength().coerceIn(0f, 1f)
+            if (s <= 0f) return@drawWithContent
+            val end = size.height - inset.toPx()
+            val start = end - fade.toPx()
+            drawRect(
+                Brush.verticalGradient(
+                    0f to Color.Black, 1f to Color.Black.copy(alpha = 1f - s),
+                    startY = start, endY = end,
+                ),
+                blendMode = BlendMode.DstIn,
+            )
+        }
