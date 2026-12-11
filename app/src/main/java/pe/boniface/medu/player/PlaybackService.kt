@@ -423,6 +423,8 @@ class PlaybackService : MediaSessionService() {
         session?.run {
             app.places.keep(exo)
             save(exo)
+            // On the way out: the queue and places are on disk before the service is gone.
+            app.store.flush()
             app.fm.detach(exo)
             exo.release()
             release()

@@ -109,6 +109,27 @@ internal fun capQueue(q: SavedQueue, max: Int = QUEUE_KEPT): SavedQueue {
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("medu", Context.MODE_PRIVATE)
 
+    /**
+     * Writes kept state to disk off the main thread: encoding a whole map to JSON there stalled
+     * frames. One thread, so writes land in the order they were made. The value in memory (and
+     * every flow above) changes at once, before this; only the copy on disk follows.
+     */
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "medu-store").apply { isDaemon = true } }
+
+    /** Waits until every write made so far is handed to SharedPreferences (the player service shutting down). */
+    fun flush() {
+        runCatching { writer.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS) }
+    }
+
+    /** Encodes and stores [key] on the writer thread; [encode] must only read the snapshot it was given. */
+    private fun persist(key: String, vararg drop: String, encode: () -> String) {
+        writer.execute {
+            val edit = prefs.edit().putString(key, encode())
+            drop.forEach { edit.remove(it) }
+            edit.apply()
+        }
+    }
+
     val deviceId: String = prefs.getString("device_id", null) ?: UUID.randomUUID().toString().also {
         prefs.edit().putString("device_id", it).apply()
     }
@@ -122,7 +143,7 @@ class Store(context: Context) {
     fun update(change: (Settings) -> Settings) {
         val s = change(_settings.value)
         _settings.value = s
-        prefs.edit().putString("settings", Net.json.encodeToString(Settings.serializer(), s)).apply()
+        persist("settings") { Net.json.encodeToString(Settings.serializer(), s) }
     }
 
     var account: Account?
@@ -156,15 +177,17 @@ class Store(context: Context) {
 
     @Synchronized
     fun saveQueue(library: String?, q: SavedQueue) {
-        queues = keepQueue(queues, library, q)
-        prefs.edit().putString("queues", Net.json.encodeToString(queuesSerializer, queues)).remove("queue").apply()
+        val next = keepQueue(queues, library, q)
+        queues = next
+        persist("queues", "queue") { Net.json.encodeToString(queuesSerializer, next) }
     }
 
     /** Forget every library's queue (signing out). */
     @Synchronized
     fun clearQueues() {
         queues = emptyMap()
-        prefs.edit().remove("queues").remove("queue").apply()
+        // On the writer thread too, so it can't be overtaken by a save made just before.
+        writer.execute { prefs.edit().remove("queues").remove("queue").apply() }
     }
 
     /** The selected library's queue. */
@@ -186,8 +209,9 @@ class Store(context: Context) {
         val all = _activity.value
         val next = change(all[scope].orEmpty())
         if (next == all[scope]) return
-        _activity.value = all + (scope to next)
-        prefs.edit().putString("playlist_activity", Net.json.encodeToString(activitySerializer, _activity.value)).apply()
+        val saved = all + (scope to next)
+        _activity.value = saved
+        persist("playlist_activity") { Net.json.encodeToString(activitySerializer, saved) }
     }
 
     private val radiosSerializer = MapSerializer(String.serializer(), ListSerializer(SavedStation.serializer()))
@@ -202,8 +226,9 @@ class Store(context: Context) {
     fun updateRadios(scope: String, change: (List<SavedStation>) -> List<SavedStation>) {
         if (scope.isEmpty()) return
         val all = _radios.value
-        _radios.value = all + (scope to change(all[scope].orEmpty()))
-        prefs.edit().putString("radios", Net.json.encodeToString(radiosSerializer, _radios.value)).apply()
+        val saved = all + (scope to change(all[scope].orEmpty()))
+        _radios.value = saved
+        persist("radios") { Net.json.encodeToString(radiosSerializer, saved) }
     }
 
     private val placesSerializer = ListSerializer(Place.serializer())
@@ -219,7 +244,7 @@ class Store(context: Context) {
         val next = change(places)
         if (next == places) return
         places = next
-        prefs.edit().putString("places", Net.json.encodeToString(placesSerializer, next)).apply()
+        persist("places") { Net.json.encodeToString(placesSerializer, next) }
     }
 
     private val searchesSerializer = MapSerializer(String.serializer(), ListSerializer(String.serializer()))
@@ -240,8 +265,9 @@ class Store(context: Context) {
 
     @Synchronized
     fun saveRecentSearches(library: String?, terms: List<String>) {
-        searches = searches + (libraryKey(library) to terms.take(8))
-        prefs.edit().putString("recent_searches_by_library", Net.json.encodeToString(searchesSerializer, searches)).remove("recent_searches").apply()
+        val saved = searches + (libraryKey(library) to terms.take(8))
+        searches = saved
+        persist("recent_searches_by_library", "recent_searches") { Net.json.encodeToString(searchesSerializer, saved) }
     }
 
     /** The selected library's recent search terms, newest first. */
