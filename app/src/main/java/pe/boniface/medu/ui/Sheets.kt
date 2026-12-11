@@ -209,7 +209,7 @@ fun TrackMenuContent(menu: TrackMenu, medu: Boolean, done: (() -> Unit) -> Unit,
     Column {
     SheetHeader(t.title, t.artist, t.imageUrl)
     // Listening controls first, as on the desktop app.
-    SheetItem(Icons.Rounded.Radio, "Start Mix") { done { a.playStation(t.id, t.title, seed = t) } }
+    SheetItem(MixIcon, "Start Mix") { done { a.playStation(t.id, t.title, seed = t) } }
     SheetItem(Icons.Rounded.Waves, "Similar Tracks") { done { a.nav.go(Route.Similar(t.id, t.title)); a.nowPlaying = false } }
     SheetItem(
         if (t.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -345,7 +345,7 @@ fun MediaSheet(m: Media, onDismiss: () -> Unit) {
         SheetItem(Icons.Rounded.Shuffle, "Shuffle") { play(true) }
         SheetItem(Icons.Rounded.SkipNext, "Play Next") { done { a.act("Playing next") { a.player.playNext(tracks()) } } }
         SheetItem(Icons.AutoMirrored.Rounded.QueueMusic, "Add to Queue") { done { a.act("Added to queue") { a.player.addToQueue(tracks()) } } }
-        SheetItem(Icons.Rounded.Radio, "Start Mix") { done { a.playStation(m.id, m.title) } }
+        SheetItem(MixIcon, "Start Mix") { done { a.playStation(m.id, m.title) } }
         SheetItem(Icons.Rounded.Download, "Download") { done { a.act { a.download(tracks()) } } }
         SheetItem(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (fav) "Unfavorite" else "Favorite") {
             fav = !fav

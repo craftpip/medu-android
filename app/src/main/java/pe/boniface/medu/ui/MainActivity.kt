@@ -537,7 +537,7 @@ class Actions(
                 stationId, destination,
                 tuneHere = app.fm::tuneIn,
                 tuneThere = player::tuneThere,
-            ).onFailure { toast("Couldn't tune FM on ${destination?.name ?: "this phone"}") }
+            ).onFailure { toast("Couldn't tune the radio on ${destination?.name ?: "this phone"}") }
         }
     }
 
@@ -627,8 +627,14 @@ private fun Shell(app: AppContainer) {
 
     CompositionLocalProvider(LocalActions provides actions, LocalDownloads provides marks) {
         Box(Modifier.fillMaxSize().background(C.p.bg)) {
-            Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding()) {
+            // The page fills the screen and scrolls on behind the mini player, which floats over it
+            // with the tab bar; every page's list ends this much further down, so its last row can
+            // still be scrolled clear of them.
+            var chrome by remember { mutableIntStateOf(0) }
+            val chromePad = with(androidx.compose.ui.platform.LocalDensity.current) { chrome.toDp() }
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                    CompositionLocalProvider(LocalChromePad provides chromePad) {
                     // Every page in the back stacks keeps its state (scroll position, tabs, filters) while it
                     // is covered by deeper pages, so going back shows it exactly as it was left. A page that
                     // leaves its stack drops its state, so opening it again starts fresh.
@@ -647,15 +653,16 @@ private fun Shell(app: AppContainer) {
                         },
                         label = "page",
                     ) { page -> saved.SaveableStateProvider(page.key) { Page(page.route) } }
+                    }
                 }
-                // Everything under the page.
-                Column {
+                // Everything under the page, over it at the bottom.
+                Column(Modifier.align(Alignment.BottomCenter).onSizeChanged { chrome = it.height }) {
                 EchoBanners()
                 // The exit animation draws the last state that had a track, not an empty box (UI-SPEC V12).
                 AnimatedVisibility(miniShown, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
                     MiniPlayer(shownPlayer) { actions.nowPlaying = true }
                 }
-                NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp, modifier = Modifier.navigationBarsPadding().padding(0.dp)) {
+                NavigationBar(containerColor = C.p.bg, tonalElevation = 0.dp, modifier = Modifier.navigationBarsPadding().padding(0.dp)) {
                     Tab.entries.forEach { t ->
                         NavigationBarItem(
                             selected = nav.tab == t,
@@ -787,3 +794,6 @@ fun BusyPill(note: BusyNote, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/** How far the mini player and the tab bar reach up over the page: a page's list ends this much lower, to scroll clear of them. */
+val LocalChromePad = androidx.compose.runtime.compositionLocalOf { 0.dp }

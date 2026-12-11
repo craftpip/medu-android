@@ -25,8 +25,8 @@ class PlayerSourceTest {
 
     @Test fun fmOverridesAnyPreviousQueueSource() {
         val state = Fixtures.local().copy(source = PlaybackSource("Playlist", "Evening"))
-        assertEquals(PlaybackSource("FM", "92.3 Bravo"), playerSource(state, FmUi(liveId = "fm1", name = "92.3 Bravo")))
-        assertEquals(PlaybackSource("FM", "Bravo"), playerSource(state, FmUi(meter = true, station = "Bravo")))
+        assertEquals(PlaybackSource("Radio", "92.3 Bravo"), playerSource(state, FmUi(liveId = "fm1", name = "92.3 Bravo")))
+        assertEquals(PlaybackSource("Radio", "Bravo"), playerSource(state, FmUi(meter = true, station = "Bravo")))
     }
 
     @Test fun unknownRemoteAndLastStateNeverBorrowTheLocalSourceOrAlbum() {
@@ -35,7 +35,7 @@ class PlayerSourceTest {
         assertNull(playerSource(Fixtures.lastState().copy(source = localSource)))
         assertNull(playerSource(Fixtures.local()))
         val state = Fixtures.following()
-        assertEquals(PlaybackSource("FM", "Bravo", "fm1"), playerSource(state.copy(
+        assertEquals(PlaybackSource("Radio", "Bravo", "fm1"), playerSource(state.copy(
             remote = state.remote!!.copy(fm = TunedStation("fm1", "Bravo")),
         )))
     }

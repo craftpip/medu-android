@@ -146,7 +146,7 @@ fun DownloadsScreen(root: Boolean = false) {
         TopBar(if (root) "Downloaded" else "Downloads", if (root) null else ({ a.nav.back() })) {
             if (root) IconButton(onClick = { a.nav.go(Route.Settings) }) { Icon(Icons.Rounded.Settings, "Settings", tint = C.p.textDim) }
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp + LocalChromePad.current)) {
             if (settings.offline) item { OfflineBanner { a.app.store.update { it.copy(offline = false) }; Memo.clear() } }
             if (jobs.isNotEmpty()) {
                 item {

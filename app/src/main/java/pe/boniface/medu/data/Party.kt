@@ -148,7 +148,7 @@ interface Party {
         return Moved()
     }
     /** Ask [device] to tune in to MĒDU FM station [stationId] (`tune`); servers without it refuse. */
-    suspend fun tune(device: Device, stationId: String): Unit = throw ApiException("This server can't move FM stations", 501)
+    suspend fun tune(device: Device, stationId: String): Unit = throw ApiException("This server can't move radio stations", 501)
     suspend fun command(
         device: Device,
         action: String,

@@ -95,7 +95,7 @@ class FmMoves(
             is FmMove.TuneThere -> {
                 val sent = tuneThere(m.to, m.stationId)
                 if (sent.isFailure) {
-                    message("Couldn't move FM to ${m.to.name}")
+                    message("Couldn't move the radio to ${m.to.name}")
                     // The station was this phone's: it plays on here, never as an ordinary song.
                     if (m.leaveHere && liveHere() != m.stationId) tuneHere(m.stationId)
                     return

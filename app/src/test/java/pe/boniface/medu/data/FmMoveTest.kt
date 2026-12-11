@@ -108,16 +108,16 @@ class FmMoveTest {
         // played here as an ordinary song. Now the station plays on here, live.
         val e = Effects(tuneWorks = false)
         e.moves.run(FmMove.TuneThere("fm1", laptop, leaveHere = true, pause = null))
-        assertEquals(listOf("tune laptop fm1", "say Couldn't move FM to laptop"), e.log)
+        assertEquals(listOf("tune laptop fm1", "say Couldn't move the radio to laptop"), e.log)
         assertEquals("fm1", e.liveHere)
         // Had the phone already let go of it, it is tuned in again, live.
         val gone = Effects(tuneWorks = false, liveHere = null)
         gone.moves.run(FmMove.TuneThere("fm1", laptop, leaveHere = true, pause = null))
-        assertEquals(listOf("tune laptop fm1", "say Couldn't move FM to laptop", "tune here fm1"), gone.log)
+        assertEquals(listOf("tune laptop fm1", "say Couldn't move the radio to laptop", "tune here fm1"), gone.log)
         // Another device's station that couldn't move: left as it is, still followed.
         val there = Effects(tuneWorks = false, liveHere = null)
         there.moves.run(FmMove.TuneThere("fm1", laptop, leaveHere = false, pause = desk))
-        assertEquals(listOf("tune laptop fm1", "say Couldn't move FM to laptop"), there.log)
+        assertEquals(listOf("tune laptop fm1", "say Couldn't move the radio to laptop"), there.log)
     }
 
     @Test

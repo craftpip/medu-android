@@ -76,7 +76,7 @@ fun SettingsScreen() {
     Column(Modifier.fillMaxSize()) {
         TopBar("Settings", a.nav::back)
         if (libs is Load.Loading && !waited) return@Column Spinner()
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = Space.xxl).testTag("settings-list")) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = Space.xxl + LocalChromePad.current).testTag("settings-list")) {
             Group("Account", first = true) {
                 ListRow(
                     account?.userName.orEmpty(),

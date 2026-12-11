@@ -1,5 +1,6 @@
 package pe.boniface.medu.ui
 
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -67,14 +68,14 @@ fun RadioBlock(station: SavedStation, onPlay: () -> Unit, modifier: Modifier = M
             .testTag("radio-${station.key}"),
     ) {
         if (station.imageUrl != null) {
-            Cover(station.imageUrl, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), placeholder = Icons.Rounded.Radio, background = Color.Transparent)
+            Cover(station.imageUrl, Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp), placeholder = MixIcon, background = Color.Transparent)
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.verticalGradient(listOf(Color(tint).copy(alpha = 0.25f), Color(deep).copy(alpha = 0.55f), Color(deep).copy(alpha = 0.95f)))
                 )
             )
         }
-        Icon(Icons.Rounded.Radio, null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.align(Alignment.TopStart).padding(Space.m).size(16.dp))
+        Icon(MixIcon, null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.align(Alignment.TopStart).padding(Space.m).size(16.dp))
         Row(Modifier.align(Alignment.TopEnd).padding(Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.xxs)) {
             RoundAction(Icons.Rounded.PlayArrow, "Play", onPlay)
             if (onForget != null) RoundAction(Icons.Rounded.Close, "Remove", onForget)
@@ -142,8 +143,8 @@ fun RadioRow(station: SavedStation, onPlay: () -> Unit, modifier: Modifier = Mod
         leading = {
             val shape = if (station.kind == "artist") CircleShape else RoundedCornerShape(Radius.s)
             Box(Modifier.size(48.dp).clip(shape).background(gradient(station.key)), contentAlignment = Alignment.Center) {
-                if (station.imageUrl != null) Cover(station.imageUrl, Modifier.size(48.dp), shape = shape, placeholder = Icons.Rounded.Radio, background = Color.Transparent)
-                else Icon(Icons.Rounded.Radio, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                if (station.imageUrl != null) Cover(station.imageUrl, Modifier.size(48.dp), shape = shape, placeholder = MixIcon, background = Color.Transparent)
+                else Icon(MixIcon, null, tint = Color.White, modifier = Modifier.size(20.dp))
             }
         },
         onClick = onPlay,
@@ -169,3 +170,7 @@ fun RecentRadios(stations: List<SavedStation>, onPlay: (SavedStation) -> Unit) {
         }
     }
 }
+
+/** Mix's icon, the desktop app's (Lucide "radio"). */
+val MixIcon: androidx.compose.ui.graphics.vector.ImageVector
+    @androidx.compose.runtime.Composable get() = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(pe.boniface.medu.R.drawable.lucide_radio)

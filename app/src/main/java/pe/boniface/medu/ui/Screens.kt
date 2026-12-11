@@ -199,7 +199,7 @@ fun HomeScreen() {
                 Message(Icons.Rounded.Home, "All home sections are hidden.\nShow them in Settings → Home.", "Open Settings") { a.nav.go(Route.Settings) }
                 return@Loaded
             }
-            LazyColumn(Modifier.fillMaxSize().testTag("home-list"), contentPadding = PaddingValues(bottom = Space.xl)) {
+            LazyColumn(Modifier.fillMaxSize().testTag("home-list"), contentPadding = PaddingValues(bottom = Space.xl + LocalChromePad.current)) {
                 resumeFrom?.let { d ->
                     val r = d.resume!!
                     item(key = "continue") {
@@ -349,15 +349,15 @@ fun LibraryScreen() {
         TopBar("Library", null) {
             IconButton(onClick = { a.nav.go(Route.Settings) }) { Icon(Icons.Rounded.Settings, "Settings", tint = C.p.textDim) }
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = Space.xl)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = Space.xl + LocalChromePad.current)) {
             // Two labelled groups of equal rows, on the same gutter as everything below.
             item { SectionHeader("Browse", first = true) }
             item { LibraryLink(Icons.Rounded.QueueMusic, "Playlists") { a.nav.go(Route.Playlists) } }
             item { LibraryLink(Icons.Rounded.Album, "Albums") { a.nav.go(Route.Albums) } }
             item { LibraryLink(Icons.Rounded.Person, "Artists") { a.nav.go(Route.Artists) } }
             item { LibraryLink(Icons.Rounded.MusicNote, "Tracks") { a.nav.go(Route.Tracks) } }
-            item { LibraryLink(Icons.Rounded.Radio, "Mix") { a.nav.go(Route.Radio) } }
-            if (medu && fm) item { LibraryLink(ImageVector.vectorResource(pe.boniface.medu.R.drawable.lucide_radio_tower), "FM") { a.nav.go(Route.Fm) } }
+            item { LibraryLink(MixIcon, "Mix") { a.nav.go(Route.Radio) } }
+            if (medu && fm) item { LibraryLink(Icons.Rounded.Radio, "Radio") { a.nav.go(Route.Fm) } }
             item { SectionHeader("Yours") }
             item { LibraryLink(Icons.Rounded.Favorite, "Favorites") { a.nav.go(Route.Favorites) } }
             item { LibraryLink(Icons.Rounded.History, "History") { a.nav.go(Route.History) } }
@@ -409,7 +409,7 @@ fun GridScreen(
                 val size = gridCard(maxWidth, cols)
                 LazyVerticalGrid(
                     GridCells.Fixed(cols),
-                    contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = Space.xl),
+                    contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = Space.xl + LocalChromePad.current),
                     horizontalArrangement = Arrangement.spacedBy(Space.m),
                     verticalArrangement = Arrangement.spacedBy(Space.l),
                 ) {
@@ -562,7 +562,7 @@ fun TracksScreen() {
         when {
             tracks.isEmpty() && error != null -> Message(Icons.Rounded.Refresh, error!!, "Try Again") { more() }
             tracks.isEmpty() -> Spinner()
-            else -> LazyColumn(state = list, contentPadding = PaddingValues(bottom = Space.xl)) {
+            else -> LazyColumn(state = list, contentPadding = PaddingValues(bottom = Space.xl + LocalChromePad.current)) {
                 item {
                     Column(Modifier.padding(horizontal = Gutter)) {
                         Dim(if (total > tracks.size) "${tracks.size} of $total tracks" else "$total tracks")
@@ -618,7 +618,7 @@ fun CollectionScreen(id: String, playlist: Boolean) {
                 a.player.play(c.tracks, shuffle = shuffle, source = source)
             }
             val multiDisc = !playlist && c.tracks.mapNotNull { it.disc }.distinct().size > 1
-            LazyColumn(contentPadding = PaddingValues(bottom = Space.xl)) {
+            LazyColumn(contentPadding = PaddingValues(bottom = Space.xl + LocalChromePad.current)) {
                 item {
                     FadeIn {
                         Column(Modifier.fillMaxWidth().padding(horizontal = Gutter), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -699,7 +699,7 @@ fun ArtistScreen(id: String) {
             // Tapping a song plays the artist's whole list from that song.
             val source = PlaybackSource("Artist", ar.artist.title, id)
             val click = trackClick(ar.tracks, source)
-            LazyColumn(contentPadding = PaddingValues(bottom = Space.xl)) {
+            LazyColumn(contentPadding = PaddingValues(bottom = Space.xl + LocalChromePad.current)) {
                 item {
                     FadeIn {
                         Column(Modifier.fillMaxWidth().padding(horizontal = Gutter), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -716,7 +716,7 @@ fun ArtistScreen(id: String) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                                 Pill("Play", Icons.Rounded.PlayArrow, modifier = Modifier.weight(1f)) { a.player.play(ar.tracks, source = source) }
                                 Pill("Shuffle", Icons.Rounded.Shuffle, modifier = Modifier.weight(1f)) { a.player.play(ar.tracks, shuffle = true, source = source) }
-                                Pill("Mix", Icons.Rounded.Radio, modifier = Modifier.weight(1f)) { a.playStation(id, ar.artist.title) }
+                                Pill("Mix", MixIcon, modifier = Modifier.weight(1f)) { a.playStation(id, ar.artist.title) }
                             }
                         }
                     }
@@ -765,8 +765,8 @@ fun SimilarScreen(id: String, title: String) {
         TopBar("Similar to $title", a.nav::back)
         Loaded(state, retry) { (all, bySound) ->
             val list = all.filter { it.id !in disliked }
-            if (list.isEmpty()) Message(Icons.Rounded.Radio, "No similar tracks found")
-            else LazyColumn(contentPadding = PaddingValues(bottom = Space.xl)) {
+            if (list.isEmpty()) Message(MixIcon, "No similar tracks found")
+            else LazyColumn(contentPadding = PaddingValues(bottom = Space.xl + LocalChromePad.current)) {
                 if (bySound != null) item {
                     Dim(if (bySound) "Sounds like “$title”" else "Same genre as “$title”", Modifier.padding(horizontal = Gutter, vertical = Space.xxs))
                 }
@@ -854,7 +854,7 @@ fun SearchScreen() {
         FilterField(query, "Tracks, albums, artists, playlists", { query = it }, Modifier.padding(horizontal = Gutter), focus) { saveRecent(query) }
         Spacer(Modifier.height(Space.xs))
         when (val r = results) {
-            null -> if (recent.isNotEmpty()) LazyColumn {
+            null -> if (recent.isNotEmpty()) LazyColumn(contentPadding = PaddingValues(bottom = Space.xl + LocalChromePad.current)) {
                 item { SectionHeader("Recent Searches", first = true) }
                 items(recent, key = { it }) { q ->
                     ListRow(
@@ -891,7 +891,7 @@ fun SearchScreen() {
                 val covers = radioCovers(a, stations)
                 val radios = stations.map { it.copy(imageUrl = it.imageUrl ?: covers[it.key]) }
                 if (s.isEmpty && vibe.isEmpty() && radios.isEmpty()) Message(Icons.Rounded.Search, "No matches for “${query.trim()}”")
-                else LazyColumn(contentPadding = PaddingValues(bottom = Space.xl)) {
+                else LazyColumn(contentPadding = PaddingValues(bottom = Space.xl + LocalChromePad.current)) {
                     if (radios.isNotEmpty()) item(key = "search-radios") {
                         SectionHeader("Mixes", first = true)
                         // Played from a search, any of them is yours.
@@ -940,7 +940,7 @@ fun FavoritesScreen() {
         Loaded(state, retry) { f ->
             when (tab) {
                 0 -> if (f.tracks.isEmpty()) Message(Icons.Rounded.FavoriteBorder, "Tracks you favorite appear here")
-                else LazyColumn(contentPadding = PaddingValues(bottom = Space.xl)) {
+                else LazyColumn(contentPadding = PaddingValues(bottom = Space.xl + LocalChromePad.current)) {
                     item { PlayShuffle({ a.player.play(f.tracks, source = PlaybackSource("Library", "Favorites")) }, { a.player.play(f.tracks, shuffle = true, source = PlaybackSource("Library", "Favorites")) }, Modifier.padding(Gutter, Space.s, Gutter, Space.s)) }
                     itemsIndexed(f.tracks, key = { _, t -> t.id }) { i, t ->
                         TrackRow(t, p.track?.id == t.id, p.isPlaying, { a.player.play(f.tracks, i, source = PlaybackSource("Library", "Favorites")) }, { a.trackMenu = TrackMenu(t) { retry() } })
@@ -964,7 +964,7 @@ private fun MediaGrid(list: List<Media>) {
         val size = gridCard(maxWidth, cols)
         LazyVerticalGrid(
             GridCells.Fixed(cols),
-            contentPadding = PaddingValues(start = Gutter, end = Gutter, top = Space.s, bottom = Space.xl),
+            contentPadding = PaddingValues(start = Gutter, end = Gutter, top = Space.s, bottom = Space.xl + LocalChromePad.current),
             horizontalArrangement = Arrangement.spacedBy(Space.m),
             verticalArrangement = Arrangement.spacedBy(Space.l),
         ) {
@@ -1080,8 +1080,8 @@ fun RadioScreen() {
         Loaded(state, retry) { (picks, favorites, recent) ->
             fun ok(l: List<Track>) = l.filter { it.id !in disliked }
             val sections = radioSections(medu, ok(picks), ok(favorites), ok(recent))
-            if (sections.isEmpty() && mine.isEmpty() && taste.isEmpty()) Message(Icons.Rounded.Radio, "No mixes yet: play or favourite some songs")
-            else LazyColumn(Modifier.testTag("radio-list"), contentPadding = PaddingValues(bottom = Space.xl)) {
+            if (sections.isEmpty() && mine.isEmpty() && taste.isEmpty()) Message(MixIcon, "No mixes yet: play or favourite some songs")
+            else LazyColumn(Modifier.testTag("radio-list"), contentPadding = PaddingValues(bottom = Space.xl + LocalChromePad.current)) {
                 if (mine.isNotEmpty()) item(key = "my-radios") {
                     SectionHeader("My mixes", first = true)
                     RadioGrid(mine, a::playRadio) { a.forgetRadio(it) }
@@ -1116,7 +1116,7 @@ fun HistoryScreen() {
         }
         Loaded(state, retry) { list ->
             if (list.isEmpty()) Message(Icons.Rounded.History, "Tracks you play appear here")
-            else LazyColumn(contentPadding = PaddingValues(bottom = Space.xl)) {
+            else LazyColumn(contentPadding = PaddingValues(bottom = Space.xl + LocalChromePad.current)) {
                 itemsIndexed(list, key = { i, t -> "$i-${t.id}" }) { i, t ->
                     TrackRow(t, p.track?.id == t.id, p.isPlaying, { a.player.play(list, i, source = PlaybackSource("Library", "History")) }, { a.trackMenu = TrackMenu(t) })
                 }

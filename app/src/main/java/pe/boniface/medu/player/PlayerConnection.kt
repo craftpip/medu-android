@@ -362,9 +362,9 @@ class PlayerConnection(private val context: Context, private val app: AppContain
         if (if (r != null) r.fm == null else !app.fm.isLive) return false
         app.message(
             when (what) {
-                "seek" -> "FM is live: it can't be rewound or skipped ahead"
-                "skip" -> "FM is live: songs can't be skipped"
-                else -> "FM is live: it plays in the station's order"
+                "seek" -> "Radio is live: it can't be rewound or skipped ahead"
+                "skip" -> "Radio is live: songs can't be skipped"
+                else -> "Radio is live: it plays in the station's order"
             }
         )
         return true

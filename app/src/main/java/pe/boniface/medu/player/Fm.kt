@@ -366,7 +366,7 @@ class Fm(private val app: AppContainer) {
         }
         val b = app.backend.value
         if (b == null || !online) {
-            if (!quiet) app.message("FM needs a connection to your MĒDU Server")
+            if (!quiet) app.message("Radio needs a connection to your MĒDU Server")
             return failedTo(id)
         }
         // Asking again for the station already here makes no static: it just comes back.
@@ -975,13 +975,13 @@ class Fm(private val app: AppContainer) {
     /** The FM page: every station this listener can hear, with what's on air. */
     fun load(): Job = scope.launch {
         val b = app.backend.value
-        if (b == null || !online) return@launch setStations(emptyList(), "FM stations come from a MĒDU Server.")
+        if (b == null || !online) return@launch setStations(emptyList(), "Radio stations come from a MĒDU Server.")
         val list = runCatching { b.fmStations() }
             .onFailure { android.util.Log.w("MEDU", "MĒDU FM: stations failed", it) }
             .getOrNull()
         when {
             list == null -> setStations(emptyList(), "Stations can't be loaded.\nIs your MĒDU Server up to date?")
-            list.isEmpty() -> setStations(list, "No stations on air yet.\nYour server's administrator sets them up on the MĒDU Server dashboard, under FM stations.")
+            list.isEmpty() -> setStations(list, "No stations on air yet.\nYour server's administrator sets them up on the MĒDU Server dashboard, under Radio stations.")
             else -> setStations(list, "")
         }
     }

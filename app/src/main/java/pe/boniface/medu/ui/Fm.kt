@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -89,7 +90,8 @@ import kotlin.math.sin
 
 /* MĒDU FM, as on the desktop app: the station list, the frequency meter and the live seek bar. */
 
-private val RadioTower: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.lucide_radio_tower)
+/** Radio's icon (the stations once called FM). */
+private val RadioTower: ImageVector get() = Icons.Rounded.Radio
 
 
 
@@ -124,19 +126,19 @@ fun FmScreen() {
         fm.load()
     }
     Column(Modifier.fillMaxSize()) {
-        TopBar("FM", a.nav::back) {
+        TopBar("Radio", a.nav::back) {
             if (available) IconButton(onClick = { fm.load() }) { Icon(Icons.Rounded.Refresh, "Refresh", tint = C.p.textDim) }
         }
         Dim("Stations always on air: tune in and hear what everyone else hears, right now.", Modifier.padding(horizontal = Gutter))
         Spacer(Modifier.height(Space.s))
         val list = stations
         when {
-            !available -> Message(RadioTower, "This server has no FM stations. They come with an up-to-date MĒDU Server.")
+            !available -> Message(RadioTower, "This server has no radio stations. They come with an up-to-date MĒDU Server.")
             list == null -> Spinner()
             list.isEmpty() -> Message(RadioTower, note.ifEmpty { "No stations on air yet." })
             else -> LazyVerticalGrid(
                 GridCells.Adaptive(156.dp), Modifier.testTag("fm-list"),
-                contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = Space.xl),
+                contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = Space.xl + LocalChromePad.current),
                 horizontalArrangement = Arrangement.spacedBy(Space.m), verticalArrangement = Arrangement.spacedBy(Space.m),
             ) {
                 items(list, key = { it.id }) { s ->
@@ -170,7 +172,7 @@ private fun FmTile(s: FmStation, live: Boolean, loading: Boolean, playing: Boole
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to wash.copy(alpha = 0.55f), 0.45f to wash.copy(alpha = 0.35f), 1f to wash.copy(alpha = 0.92f))))
         Row(Modifier.align(Alignment.TopStart).padding(Space.m), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                s.frequency.ifBlank { "FM" }, color = Color.White, style = Typo.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1,
+                s.frequency.ifBlank { "Radio" }, color = Color.White, style = Typo.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1,
                 modifier = Modifier.weight(1f, fill = false),
             )
             if (live) {
@@ -221,7 +223,7 @@ fun LiveCard(name: String) {
         Spacer(Modifier.width(Space.m))
         Column(Modifier.weight(1f)) {
             Text(name, color = C.p.text, style = Typo.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("FM · the station picks what plays", color = C.p.textDim, style = Typo.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Radio · the station picks what plays", color = C.p.textDim, style = Typo.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         LiveBadge()
     }

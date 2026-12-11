@@ -460,9 +460,9 @@ data class MiniActions(
 
 /** The music's origin, never the output device or the current song's album. */
 fun playerSource(state: PlayerUi, fm: FmUi = FmUi()): PlaybackSource? = when {
-    fm.live || fm.meter -> PlaybackSource("FM", fm.name.ifBlank { fm.station })
-    state.remote != null -> state.remote.fm?.let { PlaybackSource("FM", it.name, it.id) }
-    state.resume != null -> state.resume.fm?.let { PlaybackSource("FM", it.name, it.id) }
+    fm.live || fm.meter -> PlaybackSource("Radio", fm.name.ifBlank { fm.station })
+    state.remote != null -> state.remote.fm?.let { PlaybackSource("Radio", it.name, it.id) }
+    state.resume != null -> state.resume.fm?.let { PlaybackSource("Radio", it.name, it.id) }
     else -> state.source
 }
 
