@@ -219,14 +219,15 @@ fun HomeScreen() {
                             items(SUGGESTION_ROWS, key = { "s-wait$it" }) { TrackRowPlaceholder() }
                         } else if (forYou.isNotEmpty() || h.suggestions.isNotEmpty()) {
                             val picks = forYou.ifEmpty { h.suggestions }
-                            // For you comes from a MĒDU Server: its Radio page; plain Jellyfin: Tracks.
+                            // More opens the Mix page, with a MĒDU Server or without (Jellyfin's mixes then).
                             item(key = section.id) {
                                 SectionHeader(if (forYou.isNotEmpty()) "For you" else title, first = first,
-                                    onMore = { a.nav.go(if (medu) Route.Radio else Route.Tracks) })
+                                    onMore = { a.nav.go(Route.Radio) })
                             }
-                            itemsIndexed(picks.take(SUGGESTION_ROWS), key = { i, _ -> "s$i" }) { i, t ->
+                            // A song here starts a mix from it, as on the Mix page.
+                            itemsIndexed(picks.take(SUGGESTION_ROWS), key = { i, _ -> "s$i" }) { _, t ->
                                 FadeIn {
-                                    TrackRow(t, p.track?.id == t.id, p.isPlaying, { a.player.play(picks, i, source = PlaybackSource("Home", if (forYou.isNotEmpty()) "For you" else title)) }, { a.trackMenu = TrackMenu(t) })
+                                    TrackRow(t, p.track?.id == t.id, p.isPlaying, { a.playStation(t.id, t.title, seed = t) }, { a.trackMenu = TrackMenu(t) })
                                 }
                             }
                         }

@@ -616,6 +616,15 @@ private fun PlayPauseIcon(state: PlayerUi, tint: Color, size: androidx.compose.u
 @Composable
 fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
     val a = LocalActions.current
+    // The player is dark in every theme: white status bar icons while it is open, the theme's after.
+    val view = androidx.compose.ui.platform.LocalView.current
+    val lightTheme = !C.p.dark
+    DisposableEffect(view, lightTheme) {
+        val window = (view.context as? android.app.Activity)?.window
+        val bars = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+        bars?.isAppearanceLightStatusBars = false
+        onDispose { bars?.isAppearanceLightStatusBars = lightTheme }
+    }
     val t = state.track ?: return
     var showQueue by remember { mutableStateOf(false) }
     val fm = shownFm(state)
