@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -175,6 +177,10 @@ fun SettingsScreen() {
                         }
                     }
                 }
+            }
+
+            Group("Orbits", "Double-tap the cover in Now Playing to see the music. Based on AudiOrbits by Hexxon.") {
+                OrbitsSettings(s.orbits) { f -> app.store.update { it.copy(orbits = f(it.orbits)) } }
             }
 
             Group("Home", "Choose which sections appear on Home. Use the arrows to change their order.") {
@@ -365,5 +371,52 @@ private fun MeduSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
     Switch(
         on, onChange,
         colors = SwitchDefaults.colors(checkedTrackColor = C.p.accent, checkedThumbColor = C.p.onAccent, uncheckedTrackColor = C.p.raised, uncheckedBorderColor = C.p.border),
+    )
+}
+
+/** Settings → Orbits: the desktop's options, compact. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OrbitsSettings(o: pe.boniface.medu.orbits.OrbitsPrefs, change: ((pe.boniface.medu.orbits.OrbitsPrefs) -> pe.boniface.medu.orbits.OrbitsPrefs) -> Unit) {
+    Label("Colours")
+    Chips(listOf("From the Cover", "Rainbow", "One Colour"), o.colors) { i -> change { it.copy(colors = i) } }
+    if (o.colors == 2) FlowRow(
+        Modifier.padding(horizontal = Gutter, vertical = Space.xs),
+        horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.s),
+    ) {
+        AccentOrder.forEach { i ->
+            Box(
+                Modifier.size(28.dp).clip(CircleShape).background(Accents[i])
+                    .then(if (o.color == i) Modifier.border(2.dp, C.p.text, CircleShape) else Modifier)
+                    .clickable { change { it.copy(color = i) } },
+            )
+        }
+    }
+    Amount("Reaction to music", o.reaction, 0.25f..2f, percent(o.reaction)) { v -> change { it.copy(reaction = v) } }
+    Amount("Brightness", o.brightness, 0.5f..1.5f, percent(o.brightness)) { v -> change { it.copy(brightness = v) } }
+    Amount("Speed", o.speed, 0.25f..3f, percent(o.speed)) { v -> change { it.copy(speed = v) } }
+    Amount("Rotation", o.rotation, 0f..5f, if (o.rotation < 0.05f) "Off" else percent(o.rotation)) { v ->
+        change { it.copy(rotation = if (v < 0.05f) 0f else v) }
+    }
+    Toggle("Glow", "A soft light around the brightest parts.", o.glow) { v -> change { it.copy(glow = v) } }
+    Label("Detail")
+    Chips(listOf("Low", "Medium", "High"), o.detail) { i -> change { it.copy(detail = i) } }
+    Label("Frame rate")
+    Chips(listOf("30", "60", "120", "Display"), o.frameRate) { i -> change { it.copy(frameRate = i) } }
+}
+
+private fun percent(v: Float) = "${(v * 100).roundToInt()}%"
+
+/** A setting with its value on the right and a slider under it. */
+@Composable
+private fun Amount(label: String, value: Float, range: ClosedFloatingPointRange<Float>, reading: String, onChange: (Float) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, top = Space.s), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = C.p.text, style = Typo.bodyLarge, modifier = Modifier.weight(1f))
+        Text(reading, color = C.p.textDim, style = Typo.bodyMedium)
+    }
+    androidx.compose.material3.Slider(
+        value.coerceIn(range.start, range.endInclusive), onChange, valueRange = range,
+        colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = C.p.accent, activeTrackColor = C.p.accent, inactiveTrackColor = C.p.track),
+        modifier = Modifier.padding(horizontal = Gutter).height(36.dp),
     )
 }

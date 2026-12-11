@@ -54,6 +54,8 @@ data class Settings(
     val echoSaveData: Boolean = false,
     /** MĒDU Echo volume over the music, 0–1. */
     val echoVolume: Float = 1f,
+    /** Now Playing's Orbits picture (double-tap the cover); the desktop's options and defaults. */
+    val orbits: pe.boniface.medu.orbits.OrbitsPrefs = pe.boniface.medu.orbits.OrbitsPrefs(),
 ) {
     fun descending(playlistId: String): Boolean = playlistDescending[playlistId] ?: true
 
