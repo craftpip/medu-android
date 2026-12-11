@@ -626,7 +626,7 @@ private fun MiniDestination(device: pe.boniface.medu.data.Device, modifier: Modi
  * drag recompose only these, not the controls around them.
  */
 @Composable
-private fun SongSeek(state: PlayerUi) {
+private fun SongSeek(state: PlayerUi, vis: OrbitsMode? = null, fades: Modifier = Modifier) {
     val a = LocalActions.current
     val pos by rememberPosition(state)
     var seeking by remember { mutableStateOf<Float?>(null) }
@@ -642,7 +642,8 @@ private fun SongSeek(state: PlayerUi) {
     }
     val played = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
     landed?.let { if (dur > 0 && abs(it - played) * dur < 1_500) landed = null }
-    val frac = seeking ?: landed ?: played
+    // Dragged in Orbits (on its thin bar), this bar shows it.
+    val frac = seeking ?: vis?.seeking ?: landed ?: played
     Column {
         // As on the desktop: a thin white bar, in the cover's accent while it is dragged.
         SeekBar(frac, fill = Color.White.copy(alpha = 0.9f), activeFill = C.p.accent, onSeek = { seeking = it }, onDone = {
@@ -652,7 +653,7 @@ private fun SongSeek(state: PlayerUi) {
             }
             seeking = null
         })
-        Row(Modifier.fillMaxWidth().height(LiveTimes).padding(top = Space.xxs), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(LiveTimes).then(fades).padding(top = Space.xxs), verticalAlignment = Alignment.CenterVertically) {
             Text(formatTime((frac * dur).toLong()), color = C.p.textDim, style = Typo.labelMedium.copy(fontFeatureSettings = "tnum"), modifier = Modifier.weight(1f))
             // An error shows between the times, in their text size, so it never changes the row's height.
             Box(Modifier.weight(1.4f), contentAlignment = Alignment.Center) {
@@ -823,12 +824,11 @@ fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
                     }
                 }
             }
-            Box(Modifier.graphicsLayer { alpha = 1f - vis.fade() }) {
-                Controls(state, showQueue, fm, dial, art.deep) {
-                    showQueue = !showQueue
-                    // Another device's queue is fetched again on opening if the copy here is old.
-                    if (showQueue) a.player.queueOpened()
-                }
+            // The bar and the play button glide into Orbits; the rest of the controls fade.
+            Controls(state, showQueue, fm, dial, art.deep, vis) {
+                showQueue = !showQueue
+                // Another device's queue is fetched again on opening if the copy here is old.
+                if (showQueue) a.player.queueOpened()
             }
         }
         if (orbitsShown) OrbitsChrome(vis, state, fm, station, art)
@@ -983,13 +983,21 @@ private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dia
 private val TitleGap = Space.xl
 
 @Composable
-private fun Controls(state: PlayerUi, queueOpen: Boolean, fm: FmUi, dial: Dial, deep: State<Color>, toggleQueue: () -> Unit) {
+private fun Controls(state: PlayerUi, queueOpen: Boolean, fm: FmUi, dial: Dial, deep: State<Color>, vis: OrbitsMode? = null, toggleQueue: () -> Unit) {
     val a = LocalActions.current
+    // Fades with Orbits coming in (the bar and the play button move instead).
+    val fades = Modifier.graphicsLayer { alpha = 1f - (vis?.fade() ?: 0f) }
     Column(Modifier.testTag("np-controls").padding(bottom = Space.s)) {
         // The bar and the line under it are one fixed height whatever shows there (a song's seek
         // bar and times, a station's live bar, the meter, buffering, an error) and at any text
         // size, so switching between them never moves the title above or the buttons below.
-        Box(Modifier.fillMaxWidth().height(BarBlock).testTag("np-bar-block")) {
+        // In Orbits it morphs down to the thin bar (measured here unmoved, moved while drawn).
+        val lineBand = with(LocalDensity.current) { SeekHeight.toPx() }
+        Box(
+            Modifier.fillMaxWidth().height(BarBlock).testTag("np-bar-block")
+                .then(if (vis != null) Modifier.onGloballyPositioned { c -> windowRect(c)?.let { vis.barAt = it } } else Modifier),
+        ) {
+        Box(Modifier.fillMaxSize().then(if (vis != null) Modifier.graphicsLayer { vis.barMotion(this, lineBand) }.testTag("np-bar-motion") else Modifier)) {
         if (isStation(state, fm)) {
             // While live the whole bar glows, and "98.3 · LIVE" stands in for the times; the meter
             // takes the same place, its line where the bar's is.
@@ -999,7 +1007,7 @@ private fun Controls(state: PlayerUi, queueOpen: Boolean, fm: FmUi, dial: Dial, 
                     Box(Modifier.fillMaxWidth().height(SeekHeight), contentAlignment = Alignment.CenterStart) {
                         if (fm.live) LiveBar(fm.loading, state.isPlaying, Color.White.copy(alpha = 0.9f), C.p.accent, C.p.track, 4.dp)
                     }
-                    Row(Modifier.fillMaxWidth().height(LiveTimes).padding(top = Space.xxs), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().height(LiveTimes).then(fades).padding(top = Space.xxs), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f))
                         Box(Modifier.weight(1.4f), contentAlignment = Alignment.Center) {
                             state.error?.let { Text(it, color = C.p.danger, style = Typo.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) }
@@ -1011,7 +1019,8 @@ private fun Controls(state: PlayerUi, queueOpen: Boolean, fm: FmUi, dial: Dial, 
                     }
                 }
             }
-        } else SongSeek(state)
+        } else SongSeek(state, vis, fades)
+        }
         }
         // Shuffle · previous · play · next · repeat, spread across the width but kept clear of the
         // screen's edges (the user found them too far out in the corners).
@@ -1021,32 +1030,42 @@ private fun Controls(state: PlayerUi, queueOpen: Boolean, fm: FmUi, dial: Dial, 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // A station plays in its own order: shuffle and repeat rest (and say why if tapped).
-            ToggleIcon(Lu.shuffle, "Shuffle", state.shuffle && !fm.live, a.player::toggleShuffle, resting = fm.live)
-            TapIconButton(onClick = a.player::previous, Modifier.size(56.dp)) {
+            Box(fades) { ToggleIcon(Lu.shuffle, "Shuffle", state.shuffle && !fm.live, a.player::toggleShuffle, resting = fm.live) }
+            TapIconButton(onClick = a.player::previous, Modifier.size(56.dp).then(fades)) {
                 Icon(Lu.previous, "Previous", tint = C.p.text, modifier = Modifier.size(28.dp))
             }
             // A white disc with the icon in the backdrop's deep tone, as on the desktop.
+            // In Orbits the same button glides and shrinks to the round one at the bottom right.
             val play = rememberTap(a.player::toggle)
             Box(
-                Modifier.size(72.dp).pressScale(play).shadow(14.dp, CircleShape).clip(CircleShape).background(Color.White).tapClick(play),
-                contentAlignment = Alignment.Center,
-            ) { GlidingPlayPauseIcon(state, deep) }
-            TapIconButton(onClick = a.player::next, Modifier.size(56.dp)) {
+                Modifier.size(72.dp)
+                    .then(if (vis != null) Modifier.onGloballyPositioned { c -> windowRect(c)?.let { vis.playAt = it } } else Modifier),
+            ) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .then(if (vis != null) Modifier.graphicsLayer { vis.playMotion(this) }.testTag("np-play") else Modifier)
+                        .pressScale(play).shadow(14.dp, CircleShape).clip(CircleShape).background(Color.White).tapClick(play),
+                    contentAlignment = Alignment.Center,
+                ) { GlidingPlayPauseIcon(state, deep) }
+            }
+            TapIconButton(onClick = a.player::next, Modifier.size(56.dp).then(fades)) {
                 Icon(Lu.next, "Next", tint = C.p.text, modifier = Modifier.size(28.dp))
             }
-            ToggleIcon(
-                if (state.repeatMode == Player.REPEAT_MODE_ONE) Lu.repeatOne else Lu.repeat,
-                "Repeat", state.repeatMode != Player.REPEAT_MODE_OFF && !fm.live, a.player::cycleRepeat, resting = fm.live,
-            )
+            Box(fades) {
+                ToggleIcon(
+                    if (state.repeatMode == Player.REPEAT_MODE_ONE) Lu.repeatOne else Lu.repeat,
+                    "Repeat", state.repeatMode != Player.REPEAT_MODE_OFF && !fm.live, a.player::cycleRepeat, resting = fm.live,
+                )
+            }
         }
         // Echo sits under the transport buttons here, clear of the artwork; the art gives up the room.
-        EchoBanners(Modifier.padding(top = Space.xs), inset = 0.dp)
+        EchoBanners(Modifier.then(fades).padding(top = Space.xs), inset = 0.dp)
         // Other devices only on a MĒDU Server (one player per account); plain Jellyfin is local only.
         val medu by a.app.medu.collectAsStateWithLifecycle()
         // Keep the old volume row's space so moving its slider into the picker moves nothing here.
         Spacer(Modifier.fillMaxWidth().height(VolumeTop + SeekHeight).testTag("np-volume-space"))
         // One destination link takes two thirds; Queue keeps the remaining third.
-        Row(Modifier.fillMaxWidth().padding(top = Space.s), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().then(fades).padding(top = Space.s), verticalAlignment = Alignment.CenterVertically) {
             DestinationButton(state, medu, Modifier.weight(2f))
             BottomAction(Lu.queue, "Queue", queueOpen, Modifier.weight(1f).testTag("queue-action"), onClick = toggleQueue)
         }

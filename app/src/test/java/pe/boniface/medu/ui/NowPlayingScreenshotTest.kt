@@ -270,7 +270,10 @@ class NowPlayingScreenshotTest {
         compose.setContent { WithApp(true) { CompositionLocalProvider(LocalOrbitsStill provides true) { NowPlaying(Fixtures.local()) {} } } }
         compose.mainClock.advanceTimeBy(800)
         fun title() = compose.onNodeWithTag("np-title", useUnmergedTree = true).getBoundsInRoot()
+        fun b(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).getBoundsInRoot()
         val start = title()
+        val barStart = b("np-bar-motion")
+        val playStart = b("np-play")
         compose.onNodeWithTag("np-art").performTouchInput { doubleClick() }
         val tops = mutableListOf(start.top.value)
         repeat(60) {
@@ -286,10 +289,24 @@ class NowPlayingScreenshotTest {
             assertTrue("jumped ${tops[k] - tops[k - 1]}dp at frame $k", tops[k] - tops[k - 1] < 40f)
         }
         compose.onNodeWithTag("np-orbits").assertExists()
-        // Double-tap the picture to go back.
+        // The seek bar's line band lies on the thin bar, and the play button on the round one.
+        fun near(what: String, want: Float, got: Float) = assertEquals(what, want, got, 1f)
+        val bar = b("np-bar-motion")
+        val thin = b("np-orbits-bar")
+        near("bar left", thin.left.value, bar.left.value)
+        near("bar right", thin.right.value, bar.right.value)
+        near("bar top", thin.top.value, bar.top.value)
+        val play = b("np-play")
+        val round = b("np-orbits-play")
+        near("play left", round.left.value, play.left.value)
+        near("play top", round.top.value, play.top.value)
+        near("play size", round.right.value - round.left.value, play.right.value - play.left.value)
+        // Double-tap the picture to go back: all three come back exactly where they were.
         compose.onRoot().performTouchInput { doubleClick(center.copy(y = height * 0.3f)) }
         compose.mainClock.advanceTimeBy(1_000)
         assertEquals(start, title())
+        assertEquals(barStart, b("np-bar-motion"))
+        assertEquals(playStart, b("np-play"))
         compose.onNodeWithTag("np-orbits").assertDoesNotExist()
     }
 

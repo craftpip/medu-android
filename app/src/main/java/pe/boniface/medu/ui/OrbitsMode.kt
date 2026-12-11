@@ -7,6 +7,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -98,6 +99,13 @@ class OrbitsMode(private val scope: CoroutineScope) {
     var targetAt by mutableStateOf<Rect?>(null)
     /** The title block's height, for the picture's place for it. */
     var titleHeight by mutableStateOf(0)
+    // The seek bar and the play button: where they rest in the player, and where they go in the picture.
+    var barAt by mutableStateOf<Rect?>(null)
+    var barTargetAt by mutableStateOf<Rect?>(null)
+    var playAt by mutableStateOf<Rect?>(null)
+    var playTargetAt by mutableStateOf<Rect?>(null)
+    /** Where the bar is being dragged to in the picture (0..1), shown by the player's own bar. */
+    var seeking by mutableStateOf<Float?>(null)
 
     fun enter() { if (!on) { on = true; run(1f) } }
     fun exit() { if (on) { on = false; run(0f) } }
@@ -121,6 +129,36 @@ class OrbitsMode(private val scope: CoroutineScope) {
         val from = titleAt ?: return 0f
         val to = targetAt ?: return 0f
         return (to.top - from.top) * glide()
+    }
+
+    /**
+     * The player's seek bar on its way to the thin bar (and back): its line band (the top
+     * [lineHeight] px of the block) lands exactly on the thin bar's box, so the line gets thinner
+     * by the same measure. Scaled from the block's top left.
+     */
+    fun barMotion(layer: androidx.compose.ui.graphics.GraphicsLayerScope, lineHeight: Float) {
+        val from = barAt ?: return
+        val to = barTargetAt ?: return
+        val t = glide()
+        val sx = to.width / from.width.coerceAtLeast(1f)
+        val sy = to.height / lineHeight.coerceAtLeast(1f)
+        layer.transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+        layer.scaleX = 1f + (sx - 1f) * t
+        layer.scaleY = 1f + (sy - 1f) * t
+        layer.translationX = (to.left - from.left) * t
+        layer.translationY = (to.top - from.top) * t
+    }
+
+    /** The player's play button on its way to the round one at the bottom right (and back): centre to centre, scaled. */
+    fun playMotion(layer: androidx.compose.ui.graphics.GraphicsLayerScope) {
+        val from = playAt ?: return
+        val to = playTargetAt ?: return
+        val t = glide()
+        val k = 1f + (to.width / from.width.coerceAtLeast(1f) - 1f) * t
+        layer.scaleX = k
+        layer.scaleY = k
+        layer.translationX = (to.center.x - from.center.x) * t
+        layer.translationY = (to.center.y - from.center.y) * t
     }
 
     companion object {
@@ -285,14 +323,13 @@ internal fun OrbitsChrome(mode: OrbitsMode, state: PlayerUi, fm: FmUi, station: 
             // Where the title glides to; the play button where the heart was.
             val h = with(density) { mode.titleHeight.toDp() }
             Box(Modifier.fillMaxWidth().height(h).testTag("np-orbits-title").onGloballyPositioned { c -> windowRect(c)?.let { mode.targetAt = it } }) {
-                val play = rememberTap(a.player::toggle)
+                // The player's own play button glides here (see Controls): this is where, and its touch.
                 Box(
                     Modifier.align(Alignment.CenterEnd).size(48.dp)
-                        .graphicsLayer { alpha = mode.fadeIn(); val k = 0.8f + 0.2f * mode.fadeIn(); scaleX = k; scaleY = k }
-                        .pressScale(play).shadow(10.dp, CircleShape).clip(CircleShape).background(Color.White)
-                        .then(if (mode.on) Modifier.tapClick(play) else Modifier).testTag("np-orbits-play"),
-                    contentAlignment = Alignment.Center,
-                ) { PlayPauseIcon(state, art.deep.value, 22.dp) }
+                        .onGloballyPositioned { c -> windowRect(c)?.let { mode.playTargetAt = it } }
+                        .clip(CircleShape)
+                        .then(if (mode.on) Modifier.clickable { a.player.toggle() } else Modifier).testTag("np-orbits-play"),
+                )
             }
             Spacer(Modifier.height(Space.m))
             ThinBar(mode, state, station)
@@ -300,42 +337,34 @@ internal fun OrbitsChrome(mode: OrbitsMode, state: PlayerUi, fm: FmUi, station: 
     }
 }
 
-/** The picture's bar: a thin line of how far the song has played (dragged to seek), or a full one live. */
+/**
+ * Where the player's seek bar comes to rest in the picture (it morphs down to here; see Controls),
+ * and its touch: dragged or tapped to seek a song. A station's can't be.
+ */
 @Composable
 private fun ThinBar(mode: OrbitsMode, state: PlayerUi, station: Boolean) {
     val a = LocalActions.current
-    val pos = rememberPosition(state)
-    var seeking by remember { mutableStateOf<Float?>(null) }
     val dur = state.durationMs
     val canSeek = mode.on && !station && dur > 0
     Box(
-        Modifier.fillMaxWidth().height(20.dp).testTag("np-orbits-bar")
-            .graphicsLayer { alpha = mode.fadeIn() }
+        Modifier.fillMaxWidth().height(ThinBarHeight).testTag("np-orbits-bar")
+            .onGloballyPositioned { c -> windowRect(c)?.let { mode.barTargetAt = it } }
             .then(
                 if (canSeek) Modifier.pointerInput(dur) {
                     fun at(x: Float) = (x / size.width).coerceIn(0f, 1f)
                     detectHorizontalDragGestures(
-                        onDragStart = { seeking = at(it.x) },
-                        onDragEnd = { seeking?.let { a.player.seekTo((it * dur).toLong()) }; seeking = null },
-                        onDragCancel = { seeking = null },
-                    ) { change, _ -> change.consume(); seeking = at(change.position.x) }
+                        onDragStart = { mode.seeking = at(it.x) },
+                        onDragEnd = { mode.seeking?.let { a.player.seekTo((it * dur).toLong()) }; mode.seeking = null },
+                        onDragCancel = { mode.seeking = null },
+                    ) { change, _ -> change.consume(); mode.seeking = at(change.position.x) }
                 }.pointerInput(dur) { detectTapGestures { a.player.seekTo((it.x / size.width * dur).toLong().coerceIn(0, dur)) } }
                 else Modifier,
-            )
-            .drawBehind {
-                val line = (if (seeking != null) 4.dp else 3.dp).toPx()
-                val y = (size.height - line) / 2
-                val r = CornerRadius(line / 2)
-                drawRoundRect(Color.White.copy(alpha = 0.19f), Offset(0f, y), Size(size.width, line), r)
-                val f = when {
-                    station -> 1f
-                    dur <= 0 -> 0f
-                    else -> seeking ?: (pos.value.toFloat() / dur).coerceIn(0f, 1f)
-                }
-                if (f > 0f) drawRoundRect(Color.White.copy(alpha = if (station) 0.5f else 0.88f), Offset(0f, y), Size(size.width * f, line), r)
-            },
+            ),
     )
 }
+
+/** The thin bar's box: the player's 28dp bar band lands on it, its 4dp line then about 3dp. */
+internal val ThinBarHeight = 20.dp
 
 /** The line under the title in the picture: "artist · album", or the station's name. */
 internal fun orbitsLine(state: PlayerUi, fm: FmUi, station: Boolean): String {
