@@ -292,4 +292,14 @@ class NowPlayingScreenshotTest {
         assertEquals(start, title())
         compose.onNodeWithTag("np-orbits").assertDoesNotExist()
     }
+
+    /** A queue row part way through a swipe (past the line), and the Undo left in a removed one's place. */
+    @Test fun queueSwipe() = shot("queue", "swipe") {
+        androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(horizontal = pe.boniface.medu.ui.design.Gutter)) {
+            SwipeRemoveRow({}, previewOffset = -560f) { QueueRowPreview(Fixtures.next) }
+            SwipeRemoveRow({}, previewOffset = 180f) { QueueRowPreview(Fixtures.long) }
+            QueueUndo(Fixtures.noArt.title, {})
+            QueueRowPreview(Fixtures.song)
+        }
+    }
 }

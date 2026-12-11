@@ -288,6 +288,13 @@ class PlayerConnection(private val context: Context, private val app: AppContain
         }
     }
 
+    /** Put [t] back at queue position [index] (Undo after a remove), or at the end if the queue got shorter. */
+    fun insertAt(index: Int, t: Track) = if (remoteOnly() || fmRefuses("order")) Unit else withController {
+        val item = available(listOf(t)).firstOrNull()?.let { playable(app, it) } ?: return@withController
+        addMediaItem(index.coerceIn(0, mediaItemCount), item)
+        original = original?.let { o -> o + t }
+    }
+
     fun move(from: Int, to: Int) = if (remoteOnly() || fmRefuses("order")) Unit else withController {
         if (from in 0 until mediaItemCount && to in 0 until mediaItemCount) moveMediaItem(from, to)
     }

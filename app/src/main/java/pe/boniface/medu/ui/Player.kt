@@ -70,6 +70,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -97,10 +98,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -1416,6 +1414,13 @@ internal fun QueueView(state: PlayerUi, fm: FmUi = FmUi()) {
         }
         return
     }
+    var removed by remember { mutableStateOf<RemovedSong?>(null) }
+    LaunchedEffect(removed) {
+        if (removed != null) {
+            delay(4_000)
+            removed = null
+        }
+    }
     LazyColumn(state = list, modifier = Modifier.fillMaxSize().queueFade(list), contentPadding = PaddingValues(bottom = QueueFade)) {
         item { QueueHeading("Now Playing") }
         state.track?.let { t ->
@@ -1437,28 +1442,24 @@ internal fun QueueView(state: PlayerUi, fm: FmUi = FmUi()) {
                 onClear = if (state.upcoming.isNotEmpty()) a.player::clearUpcoming else null,
             )
         }
-        if (state.upcoming.isEmpty()) item { QueueNote("Nothing queued after this track") }
+        if (state.upcoming.isEmpty() && removed == null) item { QueueNote("Nothing queued after this track") }
         // Keyed by the song (and which time it comes, should it come twice), not by its place: on
         // Next the rows slide up one, instead of every row being taken for a new one.
         val keys = upcomingKeys(state.upcoming)
-        itemsIndexed(state.upcoming, key = { i, _ -> keys[i] }) { i, t ->
+        // A song just swiped away leaves Undo in its place for a few seconds.
+        val undoAt = removed?.let { (it.fromCurrent - 1).coerceIn(0, state.upcoming.size) } ?: state.upcoming.size
+        fun rows(range: IntRange) = items(range.count(), key = { keys[range.first + it] }) { k ->
+            val i = range.first + k
+            val t = state.upcoming[i]
             val index = state.index + 1 + i
             val at by rememberUpdatedState(index)
-            val swipe = rememberSwipeToDismissBoxState(confirmValueChange = {
-                if (it != SwipeToDismissBoxValue.Settled) a.player.removeAt(at)
-                true
-            })
-            SwipeToDismissBox(
-                swipe,
-                modifier = Modifier.animateItem(),
-                backgroundContent = {
-                    // Drawn only while swiping, so resting rows stay transparent over the player's tinted background.
-                    if (swipe.dismissDirection != SwipeToDismissBoxValue.Settled) {
-                        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).background(C.p.danger.copy(alpha = 0.85f)).padding(horizontal = 18.dp), contentAlignment = Alignment.CenterEnd) {
-                            Icon(Icons.Rounded.Close, "Remove", tint = Color.White)
-                        }
-                    }
+            val now by rememberUpdatedState(state.index)
+            SwipeRemoveRow(
+                onRemove = {
+                    a.player.removeAt(at)
+                    removed = RemovedSong(t, at - now)
                 },
+                modifier = Modifier.animateItem(),
             ) {
                 QueueRow(t, current = false, playing = false, dim = false, onClick = {
                     a.player.jumpTo(index)
@@ -1467,8 +1468,21 @@ internal fun QueueView(state: PlayerUi, fm: FmUi = FmUi()) {
                 }, onMore = { a.trackMenu = TrackMenu(t, queueIndex = index) })
             }
         }
+        rows(0 until undoAt)
+        removed?.let { r ->
+            item(key = "undo") {
+                QueueUndo(r.track.title, onUndo = {
+                    a.player.insertAt(a.player.state.value.index + r.fromCurrent, r.track)
+                    removed = null
+                }, Modifier.animateItem())
+            }
+        }
+        rows(undoAt until state.upcoming.size)
     }
 }
+
+/** A song swiped out of the queue, and how far after the playing one it was (for Undo). */
+private class RemovedSong(val track: pe.boniface.medu.data.Track, val fromCurrent: Int)
 
 /**
  * How far the queue fades out above the seek bar. The list ends with as much space, so its last
@@ -1588,3 +1602,7 @@ private fun QueueRow(t: pe.boniface.medu.data.Track, current: Boolean, playing: 
         if (onMore != null) IconButton(onClick = onMore) { Icon(Icons.Rounded.MoreHoriz, "More", tint = C.p.textDim) }
     }
 }
+
+/** A queue row on its own (screenshot tests). */
+@Composable
+internal fun QueueRowPreview(t: pe.boniface.medu.data.Track) = QueueRow(t, current = false, playing = false, dim = false, onClick = {}, onMore = {})
