@@ -156,16 +156,8 @@ class MainActivity : ComponentActivity() {
             return true
         }
         // Playing through an output that isn't Android's media output (the speaker while Bluetooth
-        // is connected): the keys turn that output's volume, not the one that plays nothing.
-        val out = container.output
-        if (r == null && out.offRoute.value && (code == android.view.KeyEvent.KEYCODE_VOLUME_UP || code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
-            if (event.action == android.view.KeyEvent.ACTION_DOWN) {
-                val v = out.step(if (code == android.view.KeyEvent.KEYCODE_VOLUME_UP) 1 else -1)
-                volumeToast?.cancel()
-                volumeToast = android.widget.Toast.makeText(this, "${out.name} · volume $v%", android.widget.Toast.LENGTH_SHORT).also { it.show() }
-            }
-            return true
-        }
+        // is connected), the keys go on to Android: the media session then has that output's own
+        // volume (see OutputVolume), so Android's volume bar shows and turns it.
         return super.dispatchKeyEvent(event)
     }
 
