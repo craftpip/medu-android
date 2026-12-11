@@ -23,7 +23,7 @@ class RadiosTest {
         assertEquals("artist:a4d", a.key)
         assertEquals("a4d", a.query)
         assertEquals("artist", a.kind)
-        assertEquals("Artist radio", a.subtitle)
+        assertEquals("Artist mix", a.subtitle)
     }
 
     @Test

@@ -10,6 +10,19 @@ import kotlinx.serialization.json.JsonPrimitive
  * server sets when a station's device is moved), and joins it where it has got to.
  */
 
+/** Selecting a station changes what the current destination plays; it never moves playback. */
+suspend fun tuneFmAtDestination(
+    stationId: String,
+    destination: Device?,
+    tuneHere: (String) -> Unit,
+    tuneThere: suspend (Device, String) -> Result<Unit>,
+): Result<Unit> = if (destination == null || destination.current) {
+    tuneHere(stationId)
+    Result.success(Unit)
+} else {
+    tuneThere(destination, stationId)
+}
+
 /** [Moved] from a `POST /devices/transfer` answer: `station_id` when a station moved. */
 internal fun movedOf(body: String): Moved = runCatching {
     val o = Net.json.parseToJsonElement(body) as? JsonObject

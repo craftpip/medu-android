@@ -6,7 +6,7 @@ import java.time.OffsetDateTime
 /** Home sections in their default order, with their titles. Same ids as the desktop app. */
 val HOME_SECTIONS: List<Pair<String, String>> = listOf(
     "suggestions" to "Suggestions",
-    "recent-radios" to "Recent Radios",
+    "recent-radios" to "Recent Mixes",
     "played-playlists" to "Recently Played Playlists",
     "updated-playlists" to "Recently Updated / Added Playlists",
     "new-releases" to "New Releases",

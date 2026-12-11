@@ -70,9 +70,9 @@ data class SavedStation(
     val visible: Boolean get() = lastPlayed > removed
 
     val subtitle: String get() = when {
-        kind == "artist" -> "Artist radio"
-        mine -> "Radio from your search"
-        else -> "Sound radio"
+        kind == "artist" -> "Artist mix"
+        mine -> "Mix from your search"
+        else -> "Sound mix"
     }
 }
 

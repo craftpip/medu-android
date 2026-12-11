@@ -146,6 +146,18 @@ class ConnectManagerTest {
     // ------------------------------------------------------------ the feed
 
     @Test
+    fun theFeedStaysUpOutOfSightWhileMusicPlaysHere() = runTest {
+        // Locked or minimised while playing: a station change from another device must still arrive.
+        val r = rig(foreground = false)
+        assertFalse(r.m.feedRunning)
+        r.m.setPlayingHere(true); runCurrent()
+        assertTrue(r.m.feedRunning)
+        assertEquals(1, r.sockets.opened.size)
+        r.m.setPlayingHere(false); runCurrent()
+        assertFalse(r.m.feedRunning)
+    }
+
+    @Test
     fun socketAuthFailureGoesToTheSignInGuardOnce() = runTest {
         val r = rig()
         val guard = SignInGuard { r.session.value }

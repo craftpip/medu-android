@@ -1,5 +1,6 @@
 package pe.boniface.medu.ui
 
+import pe.boniface.medu.data.PlaybackSource
 import androidx.compose.ui.platform.testTag
 import pe.boniface.medu.ui.design.*
 import androidx.compose.animation.animateContentSize
@@ -168,7 +169,7 @@ fun DownloadsScreen(root: Boolean = false) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = Gutter)) {
                         Dim("${tracks.size} ${if (tracks.size == 1) "track" else "tracks"} · ${humanSize(bytes)}")
                         Spacer(Modifier.height(Space.m))
-                        PlayShuffle({ a.player.play(shown) }, { a.player.play(shown, shuffle = true) })
+                        PlayShuffle({ a.player.play(shown, source = PlaybackSource("Library", "Downloads")) }, { a.player.play(shown, shuffle = true, source = PlaybackSource("Library", "Downloads")) })
                         Spacer(Modifier.height(Space.m))
                         if (tracks.size > 8) FilterField(filter, "Filter downloads", { filter = it }, Modifier.fillMaxWidth())
                         Spacer(Modifier.height(Space.xs))
@@ -177,7 +178,7 @@ fun DownloadsScreen(root: Boolean = false) {
                 itemsIndexed(shown, key = { _, t -> t.id }) { i, t ->
                     TrackRow(
                         t, p.track?.id == t.id, p.isPlaying,
-                        { if (p.track?.id == t.id) a.player.toggle() else a.player.play(shown, i) },
+                        { if (p.track?.id == t.id) a.player.toggle() else a.player.play(shown, i, source = PlaybackSource("Library", "Downloads")) },
                         { a.trackMenu = TrackMenu(t) },
                     )
                 }

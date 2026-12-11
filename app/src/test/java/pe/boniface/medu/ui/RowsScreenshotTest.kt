@@ -74,9 +74,9 @@ class RowsScreenshotTest {
             },
         ) {}
     }
-    /** Starting a radio: the snackbar's pill with a spinner, "Starting radio…" over the radio's name. */
+    /** Starting a mix: the snackbar's pill with a spinner, "Starting mix…" over the mix's name. */
     @Test fun startingRadio() = shot("starting-radio") {
-        pe.boniface.medu.ui.BusyPill(pe.boniface.medu.ui.BusyNote("Starting radio…", pe.boniface.medu.ui.radioName("Rainy evening")))
+        pe.boniface.medu.ui.BusyPill(pe.boniface.medu.ui.BusyNote("Starting mix…", pe.boniface.medu.ui.radioName("Rainy evening")))
     }
     @Test fun light() = shot("rows-light", dark = false) { all() }
 }

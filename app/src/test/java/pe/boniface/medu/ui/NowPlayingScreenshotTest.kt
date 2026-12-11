@@ -8,6 +8,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.foundation.layout.padding
@@ -32,6 +34,7 @@ import pe.boniface.medu.player.PlayerUi
 class NowPlayingScreenshotTest {
     @get:Rule val compose = createComposeRule()
     private lateinit var app: AppContainer
+    private lateinit var actions: Actions
 
     @Before fun setUp() {
         val ctx = ApplicationProvider.getApplicationContext<android.app.Application>()
@@ -45,8 +48,8 @@ class NowPlayingScreenshotTest {
     @Composable
     private fun WithApp(dark: Boolean, content: @Composable () -> Unit) {
         val scope = rememberCoroutineScope()
-        val actions = androidx.compose.runtime.remember { Actions(Nav(), app, scope, SnackbarHostState()) }
-        CompositionLocalProvider(LocalActions provides actions) { Themed(dark, content) }
+        val currentActions = androidx.compose.runtime.remember { Actions(Nav(), app, scope, SnackbarHostState()).also { actions = it } }
+        CompositionLocalProvider(LocalActions provides currentActions) { Themed(dark, content) }
     }
 
     private fun shot(dir: String, name: String, dark: Boolean = true, content: @Composable () -> Unit) {
@@ -60,6 +63,76 @@ class NowPlayingScreenshotTest {
     private fun queue(name: String, state: PlayerUi, dark: Boolean = true) = shot("queue", name, dark) {
         // Inside Now Playing's gutter, as in the app.
         androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.padding(horizontal = pe.boniface.medu.ui.design.Gutter)) { QueueView(state) }
+    }
+
+    @Test fun playlistSource() = np("playlist-source", Fixtures.local().copy(source = pe.boniface.medu.data.PlaybackSource("Playlist", "Evening favorites", "p1")))
+    @Test fun albumSource() = np("album-source", Fixtures.local().copy(source = pe.boniface.medu.data.PlaybackSource("Album", "Time To Reboot", "a1")))
+    @Test fun radioSource() = np("radio-source", Fixtures.local().copy(source = pe.boniface.medu.data.PlaybackSource("Mix", "Late night"), radio = true))
+
+    @Test fun sourceReplacesDeviceAndAlbumInHeader() {
+        val shown = mutableStateOf(Fixtures.local().copy(source = pe.boniface.medu.data.PlaybackSource("Playlist", "Evening favorites", "p1")))
+        compose.setContent { WithApp(true) { NowPlaying(shown.value) {} } }
+        compose.onNodeWithTag("np-source").assertExists()
+        compose.onNodeWithText("Evening favorites").assertExists()
+        shown.value = shown.value.copy(track = Fixtures.long, index = 1)
+        compose.waitForIdle()
+        compose.onNodeWithText("Evening favorites").assertExists()
+        shown.value = Fixtures.following()
+        compose.waitForIdle()
+        compose.onNodeWithText("PLAYING ON DESKTOP").assertDoesNotExist()
+        compose.onNodeWithTag("np-source").assertDoesNotExist()
+    }
+
+    @Test fun destinationUsesTwoThirdsAndOpensCombinedPicker() {
+        compose.setContent { WithApp(true) { NowPlaying(Fixtures.following()) {} } }
+        val destination = compose.onNodeWithTag("playback-destination", useUnmergedTree = true).getBoundsInRoot()
+        val queue = compose.onNodeWithTag("queue-action", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue(kotlin.math.abs(((destination.right - destination.left) + pe.boniface.medu.ui.design.Space.s - (queue.right - queue.left) * 2).value) < 1f)
+        compose.onNodeWithText("Desktop").assertExists()
+        compose.onNodeWithText("Phone speaker").assertDoesNotExist()
+        compose.onNodeWithTag("playback-destination").performClick()
+        compose.runOnIdle {
+            assertTrue(actions.devices?.includeOutputs == true)
+            val sheet = actions.devices!!.palette!!
+            assertEquals(androidx.compose.ui.graphics.Color.White, sheet.text)
+            assertEquals(androidx.compose.ui.graphics.lerp(sheet.bg, androidx.compose.ui.graphics.Color.White, 0.06f), sheet.menu)
+        }
+    }
+
+    @Test fun titleAndArtistStartAtTheLeftGutter() {
+        compose.setContent { WithApp(true) { NowPlaying(Fixtures.local()) {} } }
+        val title = compose.onNodeWithTag("np-title", useUnmergedTree = true).getBoundsInRoot()
+        val artist = compose.onNodeWithTag("np-artist", useUnmergedTree = true).getBoundsInRoot()
+        assertEquals(pe.boniface.medu.ui.design.Gutter, title.left)
+        assertEquals(title.left, artist.left)
+        val volumeSlot = compose.onNodeWithTag("np-volume-space", useUnmergedTree = true).getBoundsInRoot()
+        assertEquals(36f, (volumeSlot.bottom - volumeSlot.top).value, 0.1f)
+        compose.onNodeWithTag("destination-volume").assertDoesNotExist()
+    }
+
+    @Test fun queueFadeNeverMovesThePlayer() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { WithApp(true) { NowPlaying(Fixtures.local()) {} } }
+        compose.mainClock.advanceTimeBy(800)
+        fun bounds(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).getBoundsInRoot()
+        val body = bounds("np-body")
+        val controls = bounds("np-controls")
+        val art = bounds("np-art")
+        compose.onNodeWithTag("queue-action").performClick()
+        for (step in listOf(16L, 64L, 64L)) {
+            compose.mainClock.advanceTimeBy(step)
+            assertEquals("queue opening changed the artwork area", body, bounds("np-body"))
+            assertEquals("queue opening moved the controls", controls, bounds("np-controls"))
+            assertEquals("outgoing artwork moved before fading", art, bounds("np-art"))
+        }
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithTag("queue-action").performClick()
+        for (step in listOf(16L, 64L, 300L)) {
+            compose.mainClock.advanceTimeBy(step)
+            assertEquals("queue closing changed the artwork area", body, bounds("np-body"))
+            assertEquals("queue closing moved the controls", controls, bounds("np-controls"))
+            assertEquals("returning artwork moved", art, bounds("np-art"))
+        }
     }
 
     @Test fun localPlaying() = np("local-playing", Fixtures.local())
@@ -82,6 +155,16 @@ class NowPlayingScreenshotTest {
     /** Plain Jellyfin: no Devices button, no reserved device line or volume row (UI-SPEC V3). */
     @Test fun jellyfinLocal() { app.showBackendForTests(null, medu = false); np("jellyfin-local-playing", Fixtures.local()) }
     @Test fun jellyfinLocalLight() { app.showBackendForTests(null, medu = false); np("jellyfin-local-playing-light", Fixtures.local(), dark = false) }
+
+    @Test fun fmQueueHidesTrackLength() {
+        val fm = mutableStateOf(pe.boniface.medu.player.FmUi())
+        compose.setContent { WithApp(true) { QueueView(Fixtures.local(), fm.value) } }
+        compose.onNodeWithText(formatTime(Fixtures.song.durationMs)).assertExists()
+        fm.value = pe.boniface.medu.player.FmUi(liveId = "fm1", name = "Honey FM")
+        compose.waitForIdle()
+        compose.onNodeWithTag("on-air").assertExists()
+        compose.onNodeWithText(formatTime(Fixtures.song.durationMs)).assertDoesNotExist()
+    }
 
     @Test fun queueLocal() = queue("local", Fixtures.local().copy(queue = listOf(Fixtures.song, Fixtures.next, Fixtures.long, Fixtures.noArt)))
     @Test fun queueLocalOnlyCurrent() = queue("local-only-current", Fixtures.local().copy(queue = listOf(Fixtures.song)))

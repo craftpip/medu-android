@@ -12,6 +12,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
@@ -140,6 +143,26 @@ class ScreensScreenshotTest(private val dark: Boolean) {
         server()
         app.store.recentSearches = listOf("joji", "calm instrumental piano", "kesariya")
         both("search-recents") { SearchScreen() }
+    }
+
+    @Test fun searchRemoveRecent() {
+        server()
+        app.store.saveRecentSearches(null, listOf("joji", "calm instrumental piano", "kesariya"))
+        app.store.saveRecentSearches("other-library", listOf("another search"))
+        compose.setContent { WithApp(dark) { SearchScreen() } }
+        compose.onNodeWithContentDescription("Remove recent search: joji").performClick()
+        compose.onNodeWithText("joji").assertDoesNotExist()
+        compose.onNodeWithText("kesariya").assertExists()
+        compose.runOnIdle {
+            org.junit.Assert.assertEquals(listOf("calm instrumental piano", "kesariya"), app.store.recentSearches(null))
+            val restored = pe.boniface.medu.data.Store(ApplicationProvider.getApplicationContext())
+            org.junit.Assert.assertEquals(listOf("calm instrumental piano", "kesariya"), restored.recentSearches(null))
+            org.junit.Assert.assertEquals(listOf("another search"), restored.recentSearches("other-library"))
+        }
+        compose.onNodeWithContentDescription("Remove recent search: calm instrumental piano").performClick()
+        compose.onNodeWithContentDescription("Remove recent search: kesariya").performClick()
+        compose.onNodeWithText("Recent Searches").assertDoesNotExist()
+        compose.onNodeWithText("Search your whole library").assertExists()
     }
 
     @Test fun searchResults() {

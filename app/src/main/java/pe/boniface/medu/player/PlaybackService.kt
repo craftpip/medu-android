@@ -303,6 +303,7 @@ class PlaybackService : MediaSessionService() {
         if (saved.tracks.isEmpty() || player.mediaItemCount > 0) return
         // Still on the station that was live: its songs come back as the station's, never as ordinary songs.
         if (saved.fm != null && app.fm.restore(player, saved.fm, saved.tracks, saved.index)) return
+        app.player.setSource(saved.source)
         val current = saved.tracks.getOrNull(saved.index)
         val pairs = saved.tracks.mapNotNull { t -> PlayerConnection.playable(app, t)?.let { t to it } }
         if (pairs.isEmpty()) return
@@ -445,7 +446,7 @@ class PlaybackService : MediaSessionService() {
     private fun snapshot(player: Player): SavedQueue = Fm.savedQueue(
         (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }, player.currentMediaItemIndex, player.currentPosition,
         app.fm.tuned, app.player.radioSnapshot(),
-    )
+    ).let { it.copy(source = if (it.fm == null) app.player.local.source else null) }
 
     private var saving: Job? = null
 

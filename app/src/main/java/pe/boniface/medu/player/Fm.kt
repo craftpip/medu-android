@@ -89,6 +89,8 @@ data class FmUi(
     /** The dial's range (MHz): the FM band, or wider to take in every station's number. */
     val low: Float = FM_BAND.lowMhz,
     val high: Float = FM_BAND.highMhz,
+    /** A station is being tuned in: from Next, Previous or a card, before it is live. */
+    val tuning: Boolean = false,
 ) {
     val live: Boolean get() = liveId != null
 }
@@ -1268,6 +1270,7 @@ class Fm(private val app: AppContainer) {
             ready = note.isEmpty() && places.isNotEmpty(),
             low = band.lowMhz,
             high = band.highMhz,
+            tuning = tuningId != null,
         )
     }
 

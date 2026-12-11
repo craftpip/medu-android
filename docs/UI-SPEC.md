@@ -4,6 +4,57 @@ Snapshot of the code on 2026-11-19. Paths are relative to
 `app/src/main/java/pe/boniface/medu/ui/`. Player.kt and Devices.kt were being edited while this
 was written, so their line numbers may have drifted by a few lines. Search for the quoted code.
 
+## Playback source update — 2026-12-11
+
+The player header now shows the queue's source type and name (Album, Playlist, Artist,
+Radio, FM, Search, or Library). This replaces the device name and the per-song album in
+the header. Album, playlist and artist names open the corresponding collection. The mini player has only two lines: title and artist/FM station locally, or title
+and an accent-colored device icon plus "Playing on [device]" while following another device.
+It keeps its existing fixed body height; queue source information stays in the full player header. These rules supersede the device-line/header descriptions below.
+
+The source is set when a new queue starts, survives skipping, shuffle, radio top-ups and
+queue restoration, and is cleared when a queue is replaced without known source data.
+FM uses the tuned station's name, including remote and resumed stations. Ordinary remote
+sessions currently provide no collection origin; their header says NOW PLAYING rather
+than borrowing this phone's source or guessing from the song's album.
+
+## Destination control update — 2026-12-11
+
+The full player title and artist align to the left content gutter, with the heart on
+the right. Below the transport buttons, the destination is one horizontal icon-and-text link using two
+thirds of the row. Queue uses the final third. The link shows the followed device when
+remote, or this phone's selected audio output when local; its pressed highlight is rounded and inset from the row edges. Queue also shows its icon
+and label on one line within a rounded touch target.
+It opens a combined destination sheet: local audio outputs followed by other devices.
+Choosing a phone output while following another device moves playback here and selects
+that output. On plain Jellyfin the same link opens the local outputs alone. The picker opened from
+Now Playing inherits its artwork colors, including the sheet background and row surfaces.
+Offline devices with saved playback have no extra Continue here button; tapping the row
+continues that playback here. Other device rows also use a single tap, with no Play here chip.
+
+The volume slider lives directly beneath the selected destination's name in the picker.
+It controls that remote device when following, or this phone's media volume when local.
+The slider is absent from the full player, but its original 36 dp slot stays empty so
+the artwork and controls retain their positions.
+
+## Queue transition update — 2026-12-11
+
+Opening and closing Queue uses a fade within a fixed artwork area. The controls keep the
+same padding and bounds throughout; switching views must not shrink the artwork area or
+move the outgoing cover before it fades out.
+
+Recent searches have an individual remove (×) action. Removal is saved immediately for
+the selected library and does not start a search or affect other libraries' history.
+
+Long titles, artists and source names fade at the marquee edges; short text has no fade.
+
+Picking an FM station changes the station on the current playback destination. A remote
+request that fails stays remote and reports the failure; it never tunes the phone as a fallback.
+Selected audio outputs use accent color without a trailing checkmark.
+
+FM On Air rows omit track durations. The mini player has a 2 dp gap between its two lines
+without increasing the card height.
+
 ## 0. Rules
 
 1. **Always-present elements never move or resize** because a conditional element appears,

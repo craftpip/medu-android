@@ -1,5 +1,7 @@
 package pe.boniface.medu.ui
 
+import pe.boniface.medu.data.PlaybackSource
+import androidx.compose.ui.draw.shadow
 import pe.boniface.medu.ui.design.Typo
 import pe.boniface.medu.ui.design.Gutter
 import androidx.compose.ui.text.style.TextOverflow
@@ -266,7 +268,7 @@ class Actions(
     var nowPlaying by mutableStateOf(false)
     /** The Devices sheet (MĒDU Party), when open. */
     var devices by mutableStateOf<DevicePick?>(null)
-    /** Work under way, shown as a pill with a spinner ("Starting radio…" over the radio's name) until the next toast. */
+    /** Work under way, shown as a pill with a spinner ("Starting mix…" over the mix's name) until the next toast. */
     var busy by mutableStateOf<BusyNote?>(null)
 
     val backend: MusicBackend? get() = app.backend.value
@@ -328,25 +330,25 @@ class Actions(
     }
 
     /**
-     * "Start Radio": an endless radio on a MĒDU Server, else Jellyfin's Instant Mix.
+     * "Start Mix": an endless mix on a MĒDU Server, else Jellyfin's Instant Mix.
      * [seed] is the track it started from, played first (cards have none). When the seed is
      * the song already playing it keeps playing and only what comes after it is replaced.
      */
     /**
-     * Start a radio: "Starting radio…" with a spinner and its name until it plays, then its name.
+     * Start a mix: "Starting mix…" with a spinner and its name until it plays, then its name.
      * A toast from [block] (nothing found, an error) replaces the spinner and stays.
      */
     private fun radioAct(title: String, from: MusicBackend? = backend, block: suspend (MusicBackend) -> Unit) {
         val b = from ?: return
         val name = radioName(title)
-        val note = BusyNote("Starting radio…", name)
+        val note = BusyNote("Starting mix…", name)
         busy = note
         scope.launch {
             try {
                 block(b)
                 if (busy === note) toast(name)
             } catch (e: Exception) {
-                toast(e.message ?: "Couldn't start the radio")
+                toast(e.message ?: "Couldn't start the mix")
             } finally {
                 if (busy === note) busy = null
             }
@@ -363,9 +365,9 @@ class Actions(
             val (session, picks) = radio.getOrNull() ?: (null to null)
             if (session != null && picks != null && picks.tracks.isNotEmpty()) {
                 if (keepsCurrent(player.state.value.track?.id, seed?.id)) {
-                    player.replaceUpcoming(picks.tracks)
+                    player.replaceUpcoming(picks.tracks, source = PlaybackSource("Mix", title, id))
                 } else {
-                    player.play(listOfNotNull(seed) + picks.tracks.filter { it.id != seed?.id })
+                    player.play(listOfNotNull(seed) + picks.tracks.filter { it.id != seed?.id }, source = PlaybackSource("Mix", title, id))
                 }
                 // It keeps playing from the library it started in, whatever is selected later.
                 player.startRadio(session, picks.exhausted, library = madeIn(b.session.libraryId))
@@ -375,8 +377,8 @@ class Actions(
         val mix = b.instantMix(id)
         when {
             mix.isEmpty() -> toast("No similar tracks found for $title")
-            keepsCurrent(player.state.value.track?.id, seed?.id) -> player.replaceUpcoming(mix)
-            else -> player.play(mix)
+            keepsCurrent(player.state.value.track?.id, seed?.id) -> player.replaceUpcoming(mix, source = PlaybackSource("Mix", title, id))
+            else -> player.play(mix, source = PlaybackSource("Mix", title, id))
         }
     }
 
@@ -412,7 +414,7 @@ class Actions(
                 }
                 app.syncRadios()
             }
-            player.play(shuffled.take(PlayerConnection.RADIO_BATCH))
+            player.play(shuffled.take(PlayerConnection.RADIO_BATCH), source = PlaybackSource("Mix", station.title, station.key))
             player.startRadio(session, false, shuffled.drop(PlayerConnection.RADIO_BATCH), library = madeIn(b.session.libraryId))
         }
     }
@@ -527,6 +529,18 @@ class Actions(
         toast("Playing on this phone")
     }
 
+    /** A station picked in the browser stays on the destination already being controlled. */
+    fun tuneFm(stationId: String) {
+        val destination = player.target.value
+        scope.launch {
+            pe.boniface.medu.data.tuneFmAtDestination(
+                stationId, destination,
+                tuneHere = app.fm::tuneIn,
+                tuneThere = player::tuneThere,
+            ).onFailure { toast("Couldn't tune FM on ${destination?.name ?: "this phone"}") }
+        }
+    }
+
     /** Moving a station between devices, with this app's effects. */
     private fun fmMoves() = pe.boniface.medu.data.FmMoves(
         tuneThere = { d, id -> player.tuneThere(d, id) },
@@ -598,7 +612,6 @@ private fun Shell(app: AppContainer) {
         }
     }
     val miniShown = player.track != null || hadTrack
-    var bottomChrome by remember { mutableIntStateOf(0) }
     val backend by app.backend.collectAsStateWithLifecycle()
 
     // A new server or library means every cached page is stale.
@@ -635,14 +648,14 @@ private fun Shell(app: AppContainer) {
                         label = "page",
                     ) { page -> saved.SaveableStateProvider(page.key) { Page(page.route) } }
                 }
-                // Everything under the page, measured so the snackbar floats just above it (UI-SPEC V11).
-                Column(Modifier.onSizeChanged { bottomChrome = it.height }) {
+                // Everything under the page.
+                Column {
                 EchoBanners()
                 // The exit animation draws the last state that had a track, not an empty box (UI-SPEC V12).
                 AnimatedVisibility(miniShown, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
                     MiniPlayer(shownPlayer) { actions.nowPlaying = true }
                 }
-                NavigationBar(containerColor = C.p.panel, tonalElevation = 0.dp, modifier = Modifier.navigationBarsPadding().padding(0.dp)) {
+                NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp, modifier = Modifier.navigationBarsPadding().padding(0.dp)) {
                     Tab.entries.forEach { t ->
                         NavigationBarItem(
                             selected = nav.tab == t,
@@ -668,30 +681,27 @@ private fun Shell(app: AppContainer) {
             ) {
                 NowPlaying(shownPlayer) { actions.nowPlaying = false }
             }
-            // Above the mini player and the navigation bar, whatever is shown there; over Now Playing,
-            // above its controls' bottom row.
-            val density = androidx.compose.ui.platform.LocalDensity.current
-            val chrome = with(density) { bottomChrome.toDp() }
             // A small pill that never blocks: it has no touch handling of its own (Material's
-            // snackbar surface swallows taps), so whatever is under it still works. Over Now
-            // Playing it sits at the top, clear of the artwork's middle and the controls.
+            // snackbar surface swallows taps), so whatever is under it still works. Always at the
+            // top, under the status bar: the mini player, the keyboard and sheets come up from the
+            // bottom, so there nothing covers it.
             actions.busy?.let { note ->
                 BusyPill(
                     note,
-                    Modifier.align(if (actions.nowPlaying) Alignment.TopCenter else Alignment.BottomCenter)
-                        .then(if (actions.nowPlaying) Modifier.statusBarsPadding().padding(top = 56.dp) else Modifier.padding(bottom = chrome + Space.s)),
+                    Modifier.align(Alignment.TopCenter)
+                        .statusBarsPadding().padding(top = Space.s),
                 )
             }
             SnackbarHost(
                 snackbar,
-                Modifier.align(if (actions.nowPlaying) Alignment.TopCenter else Alignment.BottomCenter).testTag("snackbar")
-                    .then(if (actions.nowPlaying) Modifier.statusBarsPadding().padding(top = 56.dp) else Modifier.padding(bottom = chrome + Space.s)),
+                Modifier.align(Alignment.TopCenter).testTag("snackbar")
+                    .statusBarsPadding().padding(top = Space.s),
             ) { data ->
                 Text(
                     data.visuals.message, color = C.p.text, style = Typo.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = Gutter).clip(RoundedCornerShape(percent = 50))
-                        .background(C.p.menu).border(1.dp, C.p.menuBorder, RoundedCornerShape(percent = 50))
+                    modifier = Modifier.padding(horizontal = Gutter).shadow(8.dp, RoundedCornerShape(percent = 50))
+                        .background(C.p.menu, RoundedCornerShape(percent = 50))
                         .padding(horizontal = Space.l, vertical = Space.s),
                 )
             }
@@ -753,15 +763,15 @@ private fun Page(route: Route) {
 /** A [BusyPill]'s lines. Compared by identity, so a newer note with the same text still wins. */
 class BusyNote(val text: String, val detail: String = "")
 
-/** "Rainy evening" → "Rainy evening radio"; a title already ending in "radio" stays. Same as the desktop app. */
-fun radioName(title: String): String = title.trim().let { if (it.endsWith("radio", ignoreCase = true)) it else "$it radio" }
+/** "Rainy evening" → "Rainy evening mix"; a title already ending in "mix" stays. Same as the desktop app. */
+fun radioName(title: String): String = title.trim().let { if (it.endsWith("mix", ignoreCase = true)) it else "$it mix" }
 
 /** The snackbar's pill with a spinner in front and an optional second, quieter line. */
 @Composable
 fun BusyPill(note: BusyNote, modifier: Modifier = Modifier) {
     androidx.compose.foundation.layout.Row(
         modifier.testTag("busy").padding(horizontal = Gutter).clip(RoundedCornerShape(percent = 50))
-            .background(C.p.menu).border(1.dp, C.p.menuBorder, RoundedCornerShape(percent = 50))
+            .shadow(8.dp, RoundedCornerShape(percent = 50)).background(C.p.menu, RoundedCornerShape(percent = 50))
             .padding(start = Space.m, end = Space.l, top = Space.s, bottom = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {

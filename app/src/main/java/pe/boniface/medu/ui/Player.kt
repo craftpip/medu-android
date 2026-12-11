@@ -1,9 +1,9 @@
 package pe.boniface.medu.ui
 
+import pe.boniface.medu.data.PlaybackSource
 import pe.boniface.medu.ui.design.Gutter
 import pe.boniface.medu.ui.design.SubHeader
 import pe.boniface.medu.ui.design.ListRow
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Speaker
@@ -17,6 +17,7 @@ import kotlinx.coroutines.Job
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animate
 import pe.boniface.medu.ui.design.*
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -116,6 +117,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -128,6 +130,11 @@ import pe.boniface.medu.ui.design.MiniLiveLabel
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.runtime.CompositionLocalProvider
 import pe.boniface.medu.R
@@ -350,6 +357,14 @@ fun MiniPlayer(state: PlayerUi, onOpen: () -> Unit) {
 }
 
 /**
+ * Whether the player shows a station rather than a song: live, the meter up, a station on its way,
+ * or a station's song still on (going from one station to the next nothing is live for a moment,
+ * and showing a song then would bring in its heart and times, and move the player).
+ */
+fun isStation(state: PlayerUi, fm: FmUi): Boolean =
+    fm.live || fm.meter || state.remote == null && state.resume == null && (fm.tuning || state.onStation)
+
+/**
  * MĒDU FM as the player shows it: this phone's own station (and its dial), the station the device
  * it controls is tuned to (live, without the dial), or nothing (another device's ordinary song,
  * or the account's last state).
@@ -443,25 +458,25 @@ data class MiniActions(
     val devices: () -> Unit = {},
 )
 
-/** The device line under the title: "Playing on X" (accent) while following, "Last played on X" (dim) for the account's last state. */
-fun miniDeviceLine(state: PlayerUi): Pair<String, Boolean>? = when {
-    state.remote != null -> "Playing on ${state.remote.device.name}" to true
-    state.resume != null -> lastPlayedOn(state.resume, state) to false
-    else -> null
+/** The music's origin, never the output device or the current song's album. */
+fun playerSource(state: PlayerUi, fm: FmUi = FmUi()): PlaybackSource? = when {
+    fm.live || fm.meter -> PlaybackSource("FM", fm.name.ifBlank { fm.station })
+    state.remote != null -> state.remote.fm?.let { PlaybackSource("FM", it.name, it.id) }
+    state.resume != null -> state.resume.fm?.let { PlaybackSource("FM", it.name, it.id) }
+    else -> state.source
 }
 
 /**
  * The mini player (docs/UI-SPEC.md): a card of fixed height. The art, the buttons and the progress
- * bar never move; the text block — title and artist, plus the device line while another device
- * plays or the account's last state is shown — is centred on the art's centre line, so two lines
- * and three lines both sit balanced. [positionMs] is where the song is now.
+ * bar never move; the title and second line stay centred on the art. The second line shows
+ * the remote destination while following, otherwise the artist or local FM station. [positionMs] is where the song is now.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MiniPlayerContent(state: PlayerUi, positionMs: Long, actions: MiniActions, backdrop: Brush? = null, fm: FmUi = FmUi(), dialActions: DialActions? = null) {
     val t = state.track ?: return
     var drag by remember { mutableFloatStateOf(0f) }
-    val line = miniDeviceLine(state)
+    val remoteDevice = state.remote?.device
     val dial = rememberDial(fm)
     // While FM is live the station's name stands where the artist's is; the meter's reading while it shows.
     val reading = if (fm.meter) dialLine(drawnNeedle(dial, fm), fm.station) else null
@@ -485,8 +500,7 @@ fun MiniPlayerContent(state: PlayerUi, positionMs: Long, actions: MiniActions, b
                     Row(Modifier.fillMaxSize().padding(start = Space.s), verticalAlignment = Alignment.CenterVertically) {
                         Cover(tr.imageUrl, Modifier.size(Leading.art).then(if (cur) Modifier.testTag("mini-art") else Modifier), RoundedCornerShape(Radius.s), background = C.p.menu)
                         Spacer(Modifier.width(Space.m))
-                        // Centred on the art. The device line is part of every item, so it slides with the
-                        // title and artist (it's the same on both sides: the playing device doesn't change).
+                        // Every pager item uses the same destination line while following.
                         Column(if (cur) Modifier.testTag("mini-text") else Modifier) {
                             MiniTitle(tr.title, Modifier.pointerInput(Unit) {})
                             // Lines that are absent take no room, so the block stays centred on the art.
@@ -495,12 +509,12 @@ fun MiniPlayerContent(state: PlayerUi, positionMs: Long, actions: MiniActions, b
                                 !cur || !fm.live && reading == null -> tr.artist
                                 else -> reading ?: fm.name
                             }
-                            if (artist.isNotBlank()) MiniArtist(artist, if (cur) Modifier.testTag("mini-artist") else Modifier)
-                            if (line != null) PlayingOn(
-                                line.first,
-                                // Not a button of its own: a tap here opens the player, like the rest of the card.
+                            if (remoteDevice != null || artist.isNotBlank()) Spacer(Modifier.height(Space.xxs))
+                            if (remoteDevice != null) MiniDestination(
+                                remoteDevice,
                                 if (cur) Modifier.testTag("mini-device") else Modifier,
-                                label = !line.second,
+                            ) else if (artist.isNotBlank()) MiniArtist(
+                                artist, if (cur) Modifier.testTag("mini-artist") else Modifier,
                             )
                         }
                     }
@@ -516,7 +530,7 @@ fun MiniPlayerContent(state: PlayerUi, positionMs: Long, actions: MiniActions, b
         // The progress strip: the same height whatever plays, so a station never makes the mini
         // player taller. Its line sits [MiniBarTop] down; the room above it is the body's margin.
         Box(Modifier.fillMaxWidth().height(MiniStrip).testTag("mini-strip")) {
-            if (fm.live || fm.meter) {
+            if (isStation(state, fm)) {
                 // The glowing live bar with "98.3 · LIVE" at its end. The meter and its needle are
                 // the full player's: here, between stations, the bar is just empty.
                 val mhz = animatedMhz(fm.mhz)
@@ -560,7 +574,7 @@ private fun MiniTitle(text: String, modifier: Modifier = Modifier) = Text(
 private fun MiniArtist(text: String, modifier: Modifier = Modifier) =
     Text(text, color = C.p.textDim, style = Typo.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
 
-/** The mini player's body: room for three lines of text (title, artist, device line) or the art, whichever is taller. */
+/** Keep the mini player's existing fixed height while only drawing its title and second line. */
 @Composable
 private fun miniBodyHeight(): androidx.compose.ui.unit.Dp {
     val d = androidx.compose.ui.platform.LocalDensity.current
@@ -568,22 +582,16 @@ private fun miniBodyHeight(): androidx.compose.ui.unit.Dp {
     return maxOf(Leading.art, lines)
 }
 
-/** "Playing on X" in the accent colour, under the mini player's title; with [label], [device] is the whole text, dimmed. */
+/** The remote destination replaces the artist; it never adds a third line. */
 @Composable
-private fun PlayingOn(device: String, modifier: Modifier = Modifier, label: Boolean = false) {
-    val tint = if (label) C.p.textDim else C.p.accentInk
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (label) Lu.devices else Lu.volume, null, tint = tint, modifier = Modifier.size(12.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(if (label || device.startsWith("Playing on ")) device else "Playing on $device", color = tint, style = Typo.labelMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun MiniDestination(device: pe.boniface.medu.data.Device, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+        Icon(deviceIcon(device), null, tint = C.p.accentInk, modifier = Modifier.size(12.dp))
+        Text("Playing on ${device.name}", color = C.p.accentInk,
+            style = Typo.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
-}
-
-/** "Last played on Desktop", for the account's last state; "Continuing here…" while play moves it here. */
-private fun lastPlayedOn(last: pe.boniface.medu.data.LastState, state: PlayerUi): String = when {
-    state.buffering -> "Continuing here…"
-    last.deviceName.isEmpty() -> "Last played"
-    else -> "Last played on ${last.deviceName}"
 }
 
 @Composable
@@ -613,7 +621,7 @@ fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
     val fm = shownFm(state)
     val dial = rememberDial(fm)
     // On a station (or between stations, with the meter up) what shows is a radio, not a song.
-    val station = fm.live || fm.meter
+    val station = isStation(state, fm)
     // How far the player is pulled down. It follows the finger exactly; a release closes it from
     // where it is (never springing back up first), or springs it back when it wasn't pulled far enough.
     val dragY = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -667,49 +675,55 @@ fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
                         Text(" ", style = Typo.labelLarge)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        // While another device plays (or the account's last state shows), the top line says
-                        // where, in place of "NOW PLAYING": the header never changes height, so nothing
-                        // under it moves.
-                        val r = state.remote
-                        val last = state.resume
-                        val where = when {
-                            r != null -> "Playing on ${r.device.name}"
-                            last != null -> lastPlayedOn(last, state)
-                            // What the tuner is doing while the meter shows; that it's on air otherwise.
-                            fm.meter -> fm.status
-                            fm.live -> "On air"
-                            else -> null
-                        }
+                        val source = playerSource(state, fm)
                         Text(
-                            if (showQueue) "QUEUE" else where?.uppercase() ?: "NOW PLAYING",
-                            color = if (!showQueue && r != null) C.p.accentInk else C.p.textDim,
-                            style = Typo.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            // Only a label: the devices open from the devices button below.
-                            modifier = if (!showQueue && where != null) Modifier.testTag("np-where") else Modifier,
+                            if (showQueue) "QUEUE" else source?.kind?.uppercase() ?: "NOW PLAYING",
+                            color = C.p.textDim, style = Typo.labelSmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = if (!showQueue && source != null) Modifier.testTag("np-where") else Modifier,
                         )
-                        // On a station the line under it names the station, never the album of what is on air.
-                        if (station) {
-                            if (fm.name.isNotBlank()) Text(
-                                fm.name, color = C.p.text, style = Typo.labelLarge, maxLines = 1, textAlign = TextAlign.Center,
-                                modifier = Modifier.basicMarquee(initialDelayMillis = 2000).testTag("np-station"),
+                        source?.name?.takeIf { it.isNotBlank() }?.let { name ->
+                            val route = source.id?.let { id ->
+                                when (source.kind) {
+                                    "Album" -> Route.Album(id)
+                                    "Playlist" -> Route.Playlist(id)
+                                    "Artist" -> Route.Artist(id)
+                                    else -> null
+                                }
+                            }
+                            Text(
+                                name, color = C.p.text, style = Typo.labelLarge,
+                                maxLines = 1, textAlign = TextAlign.Center,
+                                modifier = Modifier.fadingMarquee(name, Typo.labelLarge, initialDelayMillis = 2000)
+                                    .then(if (route != null) Modifier.clickable { a.nav.go(route); onClose() } else Modifier)
+                                    .testTag(if (station) "np-station" else "np-source"),
                             )
-                        } else if (t.album.isNotBlank()) Text(
-                            t.album, color = C.p.text, style = Typo.labelLarge, maxLines = 1, textAlign = TextAlign.Center,
-                            modifier = Modifier.basicMarquee(initialDelayMillis = 2000).combinedClickable(
-                                onLongClick = { a.trackMenu = TrackMenu(t) },
-                            ) {
-                                t.albumId?.let { a.nav.go(Route.Album(it)); onClose() }
-                            },
-                        )
+                        }
                     }
                 }
                 // A station has no song menu (nothing of it is added to playlists, liked or opened as an album).
                 if (station) Spacer(Modifier.size(48.dp))
                 else IconButton(onClick = { a.trackMenu = TrackMenu(t) }, Modifier.offset(x = Space.m)) { Icon(Lu.more, "More", tint = C.p.text) }
             }
-            Box(Modifier.weight(1f)) {
-                AnimatedContent(showQueue, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(180)) }, label = "npq") { q ->
-                    if (q) QueueView(state, fm) else Artwork(state, onClose, fm, dial)
+            // The cover's soft glow is drawn here, behind the cover and the queue alike: it stays as
+            // the queue opens and closes, so the background never changes colour.
+            var body by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+            var glowAt by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+            val glow = C.p.accent
+            Box(
+                Modifier.weight(1f).fillMaxWidth().testTag("np-body")
+                    .onGloballyPositioned { body = it }
+                    .drawBehind {
+                        glowAt?.let { at ->
+                            val r = at.width * 0.85f
+                            drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = 0.24f), glow.copy(alpha = 0f)), at.center, r), r, at.center)
+                        }
+                    },
+            ) {
+                Crossfade(showQueue, modifier = Modifier.fillMaxSize(), animationSpec = tween(250), label = "npq") { q ->
+                    if (q) QueueView(state, fm) else Artwork(state, onClose, fm, dial) { cover ->
+                        body?.takeIf { it.isAttached && cover.isAttached }?.let { glowAt = it.localBoundingBoxOf(cover, clipBounds = false) }
+                    }
                 }
             }
             Controls(state, showQueue, fm, dial) {
@@ -725,14 +739,40 @@ fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
 /** The cover's corner radius, as on the desktop mini player. */
 private val CoverRadius = 14.dp
 
-/** The heart's square, mirrored by an empty one on the left so the title stays centred on the screen. */
+/** Fade only overflowing marquee text; a short title keeps all of its ink. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.fadingMarquee(text: String, style: TextStyle, initialDelayMillis: Int = 1500): Modifier {
+    val measurer = rememberTextMeasurer()
+    val textWidth = remember(text, style, measurer) {
+        measurer.measure(text, style = style, maxLines = 1, softWrap = false).size.width
+    }
+    val fadeWidth = with(LocalDensity.current) { 12.dp.toPx() }
+    return this.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            if (textWidth > size.width + 1f && size.width > 0f) {
+                val edge = minOf(0.25f, fadeWidth / size.width)
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        0f to Color.Transparent, edge to Color.Black,
+                        (1f - edge) to Color.Black, 1f to Color.Transparent,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+        }
+        .basicMarquee(initialDelayMillis = initialDelayMillis)
+}
+
+/** The heart's touch target beside the left-aligned title and artist. */
 private val HeartSlot = 48.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dial: Dial? = null) {
+private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dial: Dial? = null, onCover: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit = {}) {
     // On a station (or between stations, with the meter up) what shows is a radio, not a song.
-    val station = fm.live || fm.meter
+    val station = isStation(state, fm)
     val a = LocalActions.current
     val t = state.track ?: return
     val reading = if (fm.meter && dial != null) dialLine(drawnNeedle(dial, fm), fm.station) else null
@@ -747,12 +787,8 @@ private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dia
             // it (down to the title, which is TitleGap further on).
             val spare = maxHeight - side
             val top = minOf(spare, (spare + TitleGap) / 2)
-            val glow = C.p.accent
-            // A soft glow of the cover's colour behind it.
-            Box(Modifier.padding(top = top).size(side).drawBehind {
-                val r = size.width * 0.85f
-                drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = 0.24f), glow.copy(alpha = 0f)), center, r), r, center)
-            })
+            // Where the cover is: its soft glow is drawn behind the whole body (see NowPlaying).
+            Box(Modifier.padding(top = top).size(side).onGloballyPositioned(onCover))
             // Swiped like the mini player: the cover follows the finger, the next or previous one slides in
             // beside it across the whole screen, and a track change from anywhere slides the same way.
             // A tap does nothing (as on the desktop); long-press opens the track menu.
@@ -770,17 +806,14 @@ private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dia
             }
         }
         Spacer(Modifier.height(TitleGap))
-        // Title and artist centred under the cover, as on the desktop; the heart sits on their right,
-        // centred on them, balanced by an empty slot on the left. Where it plays shows in the header
-        // (it used to reserve a dead row here), so nothing under the cover moves.
+        // Title and artist share the left gutter; the heart stays centred on their right.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.width(HeartSlot))
-            Column(Modifier.weight(1f).testTag("np-title"), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.weight(1f).testTag("np-title"), horizontalAlignment = Alignment.Start) {
                 // Long titles scroll, as under the desktop sidebar artwork.
                 val haptic = LocalHapticFeedback.current
                 Text(
-                    t.title, color = C.p.text, style = Typo.headlineSmall, maxLines = 1, textAlign = TextAlign.Center,
-                    modifier = Modifier.basicMarquee(initialDelayMillis = 1500).pointerInput(t.id) {
+                    t.title, color = C.p.text, style = Typo.headlineSmall, maxLines = 1, textAlign = TextAlign.Start,
+                    modifier = Modifier.fadingMarquee(t.title, Typo.headlineSmall).pointerInput(t.id) {
                         detectTapGestures(onLongPress = { if (!station) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); a.trackMenu = TrackMenu(t) } })
                     },
                 )
@@ -788,8 +821,8 @@ private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dia
                 // Tapping the artist opens their page (when the track knows them); long-press opens the menu.
                 Text(
                     // The meter's reading while it shows; on a station, who is on air (the station is named above).
-                    reading ?: t.artist, color = C.p.textDim, style = Typo.bodyLarge, maxLines = 1, textAlign = TextAlign.Center,
-                    modifier = Modifier.basicMarquee(initialDelayMillis = 1500).testTag("np-artist").then(
+                    reading ?: t.artist, color = C.p.textDim, style = Typo.bodyLarge, maxLines = 1, textAlign = TextAlign.Start,
+                    modifier = Modifier.fadingMarquee(reading ?: t.artist, Typo.bodyLarge).testTag("np-artist").then(
                         t.artistId?.takeIf { !fm.live }?.let { id ->
                             Modifier.combinedClickable(onLongClick = { a.trackMenu = TrackMenu(t) }) { a.nav.go(Route.Artist(id)); onClose() }
                         } ?: Modifier.pointerInput(t.id, station) {
@@ -835,8 +868,8 @@ private fun Controls(state: PlayerUi, queueOpen: Boolean, fm: FmUi, dial: Dial, 
     val played = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
     landed?.let { if (dur > 0 && abs(it - played) * dur < 1_500) landed = null }
     val frac = seeking ?: landed ?: played
-    Column(Modifier.padding(top = if (queueOpen) Space.m else 0.dp, bottom = Space.s)) {
-        if (fm.live || fm.meter) {
+    Column(Modifier.testTag("np-controls").padding(bottom = Space.s)) {
+        if (isStation(state, fm)) {
             // While live the whole bar glows, and "98.3 · LIVE" stands in for the times; the meter
             // takes the same place, its line where the bar's is.
             val mhz = animatedMhz(fm.mhz)
@@ -908,30 +941,17 @@ private fun Controls(state: PlayerUi, queueOpen: Boolean, fm: FmUi, dial: Dial, 
         EchoBanners(Modifier.padding(top = Space.xs), inset = 0.dp)
         // Other devices only on a MĒDU Server (one player per account); plain Jellyfin is local only.
         val medu by a.app.medu.collectAsStateWithLifecycle()
-        // Volume under the transport, as on the desktop mini player: the followed device's while
-        // following, this phone's otherwise. The row is always there, so nothing jumps (UI-SPEC V3b).
-        state.remote?.let { r -> RemoteVolume(r) } ?: LocalVolume()
-        // Devices, output and queue: equal, big targets across the whole row, each an icon with
-        // a label under it. The row's height never changes (labels are one line and always there).
-        Row(Modifier.fillMaxWidth().padding(top = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            // Plain Jellyfin has no other devices: just output and queue.
-            if (medu) {
-                val following = state.remote?.device?.name
-                BottomAction(
-                    Lu.devices, following ?: "Devices", following != null, Modifier.weight(1f),
-                    description = if (following != null) "Playing on $following" else "Devices",
-                ) { a.devices = DevicePick() }
-            }
-            OutputButton(Modifier.weight(1f))
-            BottomAction(Lu.queue, "Queue", queueOpen, Modifier.weight(1f), onClick = toggleQueue)
+        // Keep the old volume row's space so moving its slider into the picker moves nothing here.
+        Spacer(Modifier.fillMaxWidth().height(VolumeTop + SeekHeight).testTag("np-volume-space"))
+        // One destination link takes two thirds; Queue keeps the remaining third.
+        Row(Modifier.fillMaxWidth().padding(top = Space.s), verticalAlignment = Alignment.CenterVertically) {
+            DestinationButton(state, medu, Modifier.weight(2f))
+            BottomAction(Lu.queue, "Queue", queueOpen, Modifier.weight(1f).testTag("queue-action"), onClick = toggleQueue)
         }
     }
 }
 
-/**
- * One of the player's bottom buttons: a big icon with a one-line label under it, the whole tile
- * tappable. [active] tints it (following another device, a sleep timer running, the queue open).
- */
+/** A single-line player action with a rounded press and selected highlight. */
 @Composable
 private fun BottomAction(
     icon: ImageVector, label: String, active: Boolean, modifier: Modifier = Modifier,
@@ -939,21 +959,18 @@ private fun BottomAction(
 ) {
     val tap = rememberTap(onClick)
     val tint = if (active) C.p.accentInk else C.p.textDim
-    Column(
-        // Fully rounded ends, for the press highlight and the active tint alike.
-        modifier.height(64.dp).pressScale(tap).clip(RoundedCornerShape(percent = 50))
+    Row(
+        modifier.height(64.dp).padding(vertical = Space.xs).pressScale(tap)
+            .clip(RoundedCornerShape(percent = 50))
             .background(if (active) C.p.accent.copy(alpha = 0.16f) else Color.Transparent)
-            .tapClick(tap).semantics(mergeDescendants = true) { contentDescription = description },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+            .tapClick(tap).semantics(mergeDescendants = true) { contentDescription = description }
+            .padding(horizontal = Space.s),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.s, Alignment.CenterHorizontally),
     ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.height(Space.xs + Space.xxs))
-        Text(
-            label, color = tint, style = Typo.labelMedium.copy(fontFeatureSettings = "tnum"),
-            // Clear of the pill's rounded ends.
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = Space.l),
-        )
+        Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
+        Text(label, color = tint, style = Typo.labelLarge,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -983,17 +1000,17 @@ private fun outputName(d: AudioDeviceInfo): String = when (d.type) {
 @Composable
 private fun outputIcon(d: AudioDeviceInfo?): ImageVector = when (d?.type) {
     null, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> Lu.speaker
-    AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET -> Lu.headphones
-    else -> Lu.bluetooth
+    AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE -> Lu.headphones
+    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> Lu.bluetooth
+    else -> Lu.speaker
 }
 
 /**
- * Where this phone plays music: the speaker, a Bluetooth device, headphones… Shows the one in use
- * and switches between the connected ones. Android's own choice (Bluetooth when it's connected)
- * stays until the user picks; a picked device that disconnects falls back to Android's choice.
+ * Watch local audio devices for both the destination link and the combined picker. A preferred
+ * device that disconnects falls back to the system choice.
  */
 @Composable
-private fun OutputButton(modifier: Modifier = Modifier) {
+private fun rememberAudioOutputs(): AudioOutputs {
     val a = LocalActions.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val am = remember { context.getSystemService(AudioManager::class.java) }
@@ -1015,18 +1032,65 @@ private fun OutputButton(modifier: Modifier = Modifier) {
     val current = picked?.let { p -> outputs.firstOrNull { it.id == p.id } }
         ?: outputs.lastOrNull { it.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
         ?: outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+    return AudioOutputs(outputs, current)
+}
+
+private data class AudioOutputs(val devices: List<AudioDeviceInfo>, val current: AudioDeviceInfo?)
+
+/** The remote device takes precedence over this phone's audio route. */
+@Composable
+private fun DestinationButton(state: PlayerUi, medu: Boolean, modifier: Modifier = Modifier) {
+    val a = LocalActions.current
+    val outputs = rememberAudioOutputs()
+    val remote = state.remote?.device
+    val playerPalette = C.p.let { ink ->
+        ink.copy(menu = lerp(ink.bg, Color.White, 0.06f), raised = lerp(ink.bg, Color.White, 0.10f))
+    }
+    val name = remote?.name ?: outputs.current?.let(::outputName) ?: "This phone"
     var open by remember { mutableStateOf(false) }
-    Box(modifier) {
-        BottomAction(
-            outputIcon(current), current?.let(::outputName) ?: "Output", false, Modifier.fillMaxWidth(),
-            description = "Output: ${current?.let(::outputName) ?: "this phone"}",
-        ) { open = true }
-        if (open) Sheet({ open = false }) {
-            OutputContent(outputs, current?.id) { d ->
-                a.app.setOutput(d)
-                open = false
-            }
+    DestinationLink(
+        remote?.let(::deviceIcon) ?: outputIcon(outputs.current), name, modifier, active = remote != null,
+    ) {
+        if (medu) a.devices = DevicePick(includeOutputs = true, palette = playerPalette) else open = true
+    }
+    if (open) CompositionLocalProvider(LocalPalette provides playerPalette) {
+        Sheet({ open = false }) {
+            LocalAudioOutputs(active = true) { open = false }
         }
+    }
+}
+
+/** A quiet text link with an inset, rounded press highlight. */
+@Composable
+fun DestinationLink(icon: ImageVector, name: String, modifier: Modifier = Modifier, active: Boolean = false, onClick: () -> Unit) {
+    val tint = if (active) C.p.accentInk else C.p.textDim
+    Row(
+        modifier.height(64.dp).testTag("playback-destination")
+            .padding(end = Space.s, top = Space.xs, bottom = Space.xs)
+            .clip(RoundedCornerShape(percent = 50))
+            .clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = "Playing on $name" }
+            .padding(horizontal = Space.m),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.s),
+    ) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
+        Text(name, color = tint, style = Typo.labelLarge,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** The local routes also appear inside the combined destination picker. */
+@Composable
+fun LocalAudioOutputs(active: Boolean, onSelect: () -> Unit) {
+    val a = LocalActions.current
+    val outputs = rememberAudioOutputs()
+    OutputContent(
+        outputs.devices, outputs.current?.id.takeIf { active },
+        volume = if (active) ({ DestinationVolume() }) else null,
+    ) { d ->
+        a.app.setOutput(d)
+        onSelect()
     }
 }
 
@@ -1041,13 +1105,13 @@ private fun outputKind(d: AudioDeviceInfo): String = when (d.type) {
 
 /** The output picker, styled like the Devices sheet: the one in use first, highlighted. */
 @Composable
-private fun OutputContent(outputs: List<AudioDeviceInfo>, currentId: Int?, onPick: (AudioDeviceInfo) -> Unit) {
-    Text("Audio output", color = C.p.text, style = Typo.titleMedium, modifier = Modifier.padding(horizontal = Gutter, vertical = Space.s))
+private fun OutputContent(outputs: List<AudioDeviceInfo>, currentId: Int?, volume: (@Composable () -> Unit)? = null, onPick: (AudioDeviceInfo) -> Unit) {
+    Text("On this phone", color = C.p.text, style = Typo.titleMedium, modifier = Modifier.padding(horizontal = Gutter, vertical = Space.s))
     val current = outputs.firstOrNull { it.id == currentId }
     val others = outputs.filter { it.id != currentId }
     if (current != null) {
         SubHeader("Playing through")
-        OutputRow(current, active = true) { onPick(current) }
+        OutputRow(current, active = true, volume = volume) { onPick(current) }
     }
     if (others.isNotEmpty()) SubHeader("Switch to")
     for (d in others) OutputRow(d, active = false) { onPick(d) }
@@ -1059,10 +1123,12 @@ private fun OutputContent(outputs: List<AudioDeviceInfo>, currentId: Int?, onPic
 }
 
 @Composable
-private fun OutputRow(d: AudioDeviceInfo, active: Boolean, onClick: () -> Unit) {
+private fun OutputRow(d: AudioDeviceInfo, active: Boolean, volume: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     ListRow(
         outputName(d),
-        subtitle = outputKind(d),
+        height = RowHeight.media,
+        subtitle = if (volume == null) outputKind(d) else null,
+        supportingContent = volume,
         leading = {
             Box(
                 Modifier.size(Leading.art).clip(CircleShape).background(if (active) C.p.accent.copy(alpha = 0.18f) else C.p.raised),
@@ -1074,9 +1140,16 @@ private fun OutputRow(d: AudioDeviceInfo, active: Boolean, onClick: () -> Unit) 
         leadingGap = Space.m,
         titleColor = if (active) C.p.accentInk else C.p.text,
         titleStyle = Typo.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-        trailing = if (active) ({ Icon(Icons.Rounded.Check, "In use", tint = C.p.accentInk, modifier = Modifier.size(Leading.icon)) }) else null,
         onClick = onClick,
     )
+}
+
+/** A destination's slider lives directly under its name in the picker. */
+@Composable
+internal fun DestinationVolume(remote: pe.boniface.medu.connect.RemoteState? = null) {
+    Box(Modifier.testTag("destination-volume")) {
+        if (remote != null) RemoteVolume(remote) else LocalVolume()
+    }
 }
 
 /** The followed device's volume; it moves as the slider is dragged, and with the volume keys. */
@@ -1121,7 +1194,8 @@ private fun LocalVolume() {
 /** A volume slider between a quiet and a loud speaker, like the desktop mini player's. */
 @Composable
 private fun VolumeRow(frac: Float, onSeek: (Float) -> Unit, onDone: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(top = VolumeTop).height(SeekHeight), verticalAlignment = Alignment.CenterVertically) {
+    val lineHeight = with(LocalDensity.current) { Typo.bodyMedium.lineHeight.toDp() }
+    Row(Modifier.fillMaxWidth().height(lineHeight), verticalAlignment = Alignment.CenterVertically) {
         Icon(Lu.volumeLow, "Volume", tint = C.p.textDim, modifier = Modifier.size(18.dp))
         Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {
             SeekBar(frac, fill = Color.White.copy(alpha = 0.7f), activeFill = C.p.accent, onSeek = onSeek, onDone = onDone)
@@ -1205,7 +1279,7 @@ private fun SeekBar(frac: Float, onSeek: (Float) -> Unit, onDone: () -> Unit, fi
 internal fun QueueView(state: PlayerUi, fm: FmUi = FmUi()) {
     val a = LocalActions.current
     // A station live here or on the device shown: what is on air, nothing to reorder.
-    if (fm.live) return OnAirQueue(state, fm)
+    if (isStation(state, fm)) return OnAirQueue(state, fm)
     // Spotify style: only the playing track and what comes next; no history.
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -1225,16 +1299,18 @@ internal fun QueueView(state: PlayerUi, fm: FmUi = FmUi()) {
     LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
         item { QueueHeading("Now Playing") }
         state.track?.let { t ->
-            item(key = "now-${t.id}") {
+            // One key for whatever is playing: on Next or Previous the row changes in place,
+            // instead of the old one fading out over the new one.
+            item(key = "now") {
                 // With a More button like the rows below, so the durations line up in one column.
                 Box(Modifier.animateItem()) { QueueRow(t, current = true, playing = state.isPlaying, dim = false, onClick = a.player::toggle, onMore = { a.trackMenu = TrackMenu(t) }) }
             }
         }
         item {
-            // An endless radio has no meaningful count, so it says "Radio" instead.
+            // An endless radio has no meaningful count, so it says "Mix" instead.
             NextUpHeader(
                 when {
-                    state.radio -> "Next Up · Radio"
+                    state.radio -> "Next Up · Mix"
                     state.upcoming.isEmpty() -> "Next Up"
                     else -> "Next Up · ${state.upcoming.size}"
                 },
@@ -1242,10 +1318,14 @@ internal fun QueueView(state: PlayerUi, fm: FmUi = FmUi()) {
             )
         }
         if (state.upcoming.isEmpty()) item { QueueNote("Nothing queued after this track") }
-        itemsIndexed(state.upcoming, key = { i, t -> "u${state.index + 1 + i}-${t.id}" }) { i, t ->
+        // Keyed by the song (and which time it comes, should it come twice), not by its place: on
+        // Next the rows slide up one, instead of every row being taken for a new one.
+        val keys = upcomingKeys(state.upcoming)
+        itemsIndexed(state.upcoming, key = { i, _ -> keys[i] }) { i, t ->
             val index = state.index + 1 + i
+            val at by rememberUpdatedState(index)
             val swipe = rememberSwipeToDismissBoxState(confirmValueChange = {
-                if (it != SwipeToDismissBoxValue.Settled) a.player.removeAt(index)
+                if (it != SwipeToDismissBoxValue.Settled) a.player.removeAt(at)
                 true
             })
             SwipeToDismissBox(
@@ -1270,6 +1350,12 @@ internal fun QueueView(state: PlayerUi, fm: FmUi = FmUi()) {
     }
 }
 
+/** A key for each song coming up that stays the same as the queue moves on. */
+internal fun upcomingKeys(tracks: List<pe.boniface.medu.data.Track>): List<String> {
+    val seen = HashMap<String, Int>()
+    return tracks.map { t -> val n = seen.merge(t.id, 1, Int::plus)!!; "u${t.id}#$n" }
+}
+
 /**
  * The queue while an FM station is live: the station on air, then each song coming up once (a
  * station that loops one song would otherwise list it over and over). The station picks what
@@ -1282,7 +1368,7 @@ private fun OnAirQueue(state: PlayerUi, fm: FmUi) {
         item { QueueHeading("On Air") }
         item { LiveCard(fm.name) }
         // Only what is on air: a station has no queue to look through, and no song menus.
-        state.track?.let { t -> item(key = "air-now") { QueueRow(t, current = true, playing = state.isPlaying, dim = false, onClick = a.player::toggle) } }
+        state.track?.let { t -> item(key = "air-now") { QueueRow(t, current = true, playing = state.isPlaying, dim = false, onClick = a.player::toggle, showDuration = false) } }
         item { QueueNote("The station plays what it plays. Use the dial to change station.") }
     }
 }
@@ -1342,7 +1428,7 @@ private val ClearPad = 10.dp
 private fun QueueNote(text: String) = Dim(text, Modifier.padding(horizontal = Space.s, vertical = Space.s))
 
 @Composable
-private fun QueueRow(t: pe.boniface.medu.data.Track, current: Boolean, playing: Boolean, dim: Boolean, onClick: () -> Unit, onMore: (() -> Unit)? = null) {
+private fun QueueRow(t: pe.boniface.medu.data.Track, current: Boolean, playing: Boolean, dim: Boolean, onClick: () -> Unit, onMore: (() -> Unit)? = null, showDuration: Boolean = true) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -1364,7 +1450,7 @@ private fun QueueRow(t: pe.boniface.medu.data.Track, current: Boolean, playing: 
             Text(t.title, color = if (current) C.p.accentInk else C.p.text, style = Typo.bodyLarge.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(t.artist, color = C.p.textDim, style = Typo.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (t.durationMs > 0) Text(formatTime(t.durationMs), color = C.p.textFaint, style = Typo.labelMedium, modifier = Modifier.dimmed(dim).padding(start = Space.s))
+        if (showDuration && t.durationMs > 0) Text(formatTime(t.durationMs), color = C.p.textFaint, style = Typo.labelMedium, modifier = Modifier.dimmed(dim).padding(start = Space.s))
         if (onMore != null) IconButton(onClick = onMore) { Icon(Icons.Rounded.MoreHoriz, "More", tint = C.p.textDim) }
     }
 }

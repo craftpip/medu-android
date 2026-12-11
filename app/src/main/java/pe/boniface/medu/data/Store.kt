@@ -74,6 +74,7 @@ data class SavedQueue(
     val radio: SavedRadio? = null,
     /** The MĒDU FM station [tracks] are from: after a restart the player is still on it, and Play tunes in afresh. */
     val fm: SavedFm? = null,
+    val source: PlaybackSource? = null,
 )
 
 /** A station, as a saved queue remembers it. */

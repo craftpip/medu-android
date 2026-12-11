@@ -28,6 +28,7 @@ import pe.boniface.medu.data.DeviceList
 import pe.boniface.medu.data.Net
 import pe.boniface.medu.data.PartyAction
 import pe.boniface.medu.data.SavedRadio
+import pe.boniface.medu.data.PlaybackSource
 import pe.boniface.medu.data.Track
 import pe.boniface.medu.data.madeIn
 import pe.boniface.medu.data.playWindow
@@ -49,6 +50,9 @@ data class PlayerUi(
     val quality: String? = null,
     /** An endless MĒDU Server radio keeps the queue going. */
     val radio: Boolean = false,
+    val source: PlaybackSource? = null,
+    /** The song on this phone is a station's (it may be between stations, nothing live for a moment). */
+    val onStation: Boolean = false,
     /** Set while this phone is a remote for another device; the fields above then describe that device. */
     val remote: RemoteState? = null,
     /**
@@ -81,12 +85,12 @@ class PlayerConnection(private val context: Context, private val app: AppContain
         _state.value = if (idle != null) l.copy(
             track = idle.state.track, isPlaying = false, buffering = idle.resuming, durationMs = idle.state.track.durationMs,
             shuffle = idle.state.shuffle, repeatMode = idle.state.repeatMode, index = 0, queue = listOf(idle.state.track),
-            error = null, quality = null, radio = false, remote = null, resume = idle.state,
+            error = null, quality = null, radio = false, source = null, remote = null, resume = idle.state,
         ) else if (r == null) l else l.copy(
             track = r.track, isPlaying = r.playing, buffering = false, durationMs = r.track?.durationMs ?: 0,
             shuffle = r.shuffle, repeatMode = r.repeatMode,
             index = q?.index ?: 0, queue = q?.tracks ?: listOfNotNull(r.track),
-            error = null, quality = null, radio = false, remote = r,
+            error = null, quality = null, radio = false, source = null, remote = r,
         )
     }
     private var controller: MediaController? = null
@@ -181,7 +185,7 @@ class PlayerConnection(private val context: Context, private val app: AppContain
     }
 
     /** Replace the queue with [tracks] and start playing. */
-    fun play(all: List<Track>, startIndex: Int = 0, shuffle: Boolean = false, positionMs: Long = 0L) {
+    fun play(all: List<Track>, startIndex: Int = 0, shuffle: Boolean = false, positionMs: Long = 0L, source: PlaybackSource? = null) {
         if (all.isEmpty()) return
         if (remote != null) {
             val first = all.getOrNull(startIndex) ?: all.first()
@@ -201,6 +205,7 @@ class PlayerConnection(private val context: Context, private val app: AppContain
         } else tracks
         original = if (shuffle) tracks else null
         stopRadio()
+        setSource(source)
         withController {
             shuffleModeEnabled = false
             setMediaItems(items(list), if (shuffle) 0 else start, if (list.getOrNull(if (shuffle) 0 else start) === wanted) positionMs else 0L)
@@ -214,18 +219,19 @@ class PlayerConnection(private val context: Context, private val app: AppContain
      * Keep the current track playing and replace everything after it with [tracks]
      * (for radio started on the playing song). Shuffle and any radio stop; the caller restarts radio.
      */
-    fun replaceUpcoming(tracks: List<Track>) {
+    fun replaceUpcoming(tracks: List<Track>, source: PlaybackSource? = null) {
         remote?.let { r ->
             // Another device: play the current song again from where it is, followed by the picks.
-            val current = r.track ?: return play(tracks)
+            val current = r.track ?: return play(tracks, source = source)
             val (ids, _) = playWindow(listOf(current.id) + upcomingAfter(current.id, tracks).map { it.id }, 0)
             return connect.play(PartyAction.PLAY, ids, 0, position())
         }
         // On a station the song playing is the station's, not one to carry on as an ordinary song.
-        if (app.fm.isLive || onStationSong()) return play(tracks)
+        if (app.fm.isLive || onStationSong()) return play(tracks, source = source)
         app.fm.stop()
         stopRadio()
         original = null
+        setSource(source)
         withController {
             shuffleModeEnabled = false
             val next = currentMediaItemIndex + 1
@@ -461,6 +467,10 @@ class PlayerConnection(private val context: Context, private val app: AppContain
         refillRadio()
     }
 
+    fun setSource(source: PlaybackSource?) {
+        localUi = localUi.copy(source = source)
+    }
+
     /** The running radio, as saved with the queue (null when none). */
     fun radioSnapshot(): SavedRadio? = radio?.let { SavedRadio(it.session, it.exhausted, it.backlog.toList(), it.library) }
 
@@ -612,7 +622,7 @@ class PlayerConnection(private val context: Context, private val app: AppContain
     fun forgetQueueState() {
         original = null
         stopRadio()
-        localUi = localUi.copy(shuffle = false)
+        localUi = localUi.copy(shuffle = false, source = null)
     }
 
     /** Shuffle from another device (SetShuffleQueue). */
@@ -693,6 +703,8 @@ class PlayerConnection(private val context: Context, private val app: AppContain
         val queue = (0 until c.mediaItemCount).mapNotNull { trackOf(c.getMediaItemAt(it)) }
         connect.setOwnQueue(queue.isNotEmpty())
         localUi = localUi.copy(
+            source = localUi.source.takeUnless { queue.isEmpty() || c.currentMediaItem?.let(Fm::fromStation) == true },
+            onStation = c.currentMediaItem?.let(Fm::fromStation) == true,
             track = c.currentMediaItem?.let(::trackOf),
             isPlaying = c.isPlaying,
             buffering = c.playbackState == Player.STATE_BUFFERING,

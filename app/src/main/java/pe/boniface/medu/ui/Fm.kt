@@ -113,7 +113,7 @@ fun FmScreen() {
     val ui by fm.ui.collectAsStateWithLifecycle()
     // While this phone controls another device, the station that device is tuned to is the live one.
     val remote by a.app.connect.remote.collectAsStateWithLifecycle()
-    val liveId = remote?.let { it.fm?.id } ?: ui.liveId
+    val liveId = if (remote != null) remote?.fm?.id else ui.liveId
     LaunchedEffect(available) { if (available) fm.load() }
     // The page reloads when the first song on air ends, so it shows what is on now.
     LaunchedEffect(stations) {
@@ -141,7 +141,7 @@ fun FmScreen() {
             ) {
                 items(list, key = { it.id }) { s ->
                     val live = liveId == s.id
-                    FmTile(s, live, live && ui.loading, live && a.app.player.local.isPlaying) { if (live) a.nowPlaying = true else fm.tuneIn(s.id) }
+                    FmTile(s, live, live && remote == null && ui.loading, live && (remote?.playing ?: a.app.player.local.isPlaying)) { if (live) a.nowPlaying = true else a.tuneFm(s.id) }
                 }
             }
         }

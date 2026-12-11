@@ -162,6 +162,12 @@ class AppContainer(
         // A station moved to this phone (a tune request in its own entry of the device list): tune
         // in here, once per request, and stop controlling any other device.
         val tunes = pe.boniface.medu.data.TuneRequests()
+        // While music plays here (or a station is on), the device feed stays up when the screen
+        // is locked or the app is minimised: that is how a station change from another device arrives.
+        scope.launch(Dispatchers.Main) {
+            kotlinx.coroutines.flow.combine(player.state, fm.ui) { p, f -> (p.remote == null && p.isPlaying) || f.live }
+                .collect { connect.setPlayingHere(it) }
+        }
         scope.launch(Dispatchers.Main) {
             connect.devices.collect { list ->
                 val id = tunes.take(list, fm.serverNowSec()) ?: return@collect

@@ -20,6 +20,37 @@ class FmMoveTest {
     private val desk = device("desk", playing = onAir())
     private val laptop = device("laptop")
 
+    @Test fun selectingAStationKeepsPlaybackOnTheDesktop() = runBlocking {
+        val effects = ArrayList<String>()
+        val result = tuneFmAtDestination("fm2", desk,
+            tuneHere = { effects += "phone $it" },
+            tuneThere = { d, id -> effects += "${d.id} $id"; Result.success(Unit) },
+        )
+        assertTrue(result.isSuccess)
+        assertEquals(listOf("desk fm2"), effects)
+    }
+
+    @Test fun failedRemoteTuningNeverFallsBackToThePhone() = runBlocking {
+        val effects = ArrayList<String>()
+        val result = tuneFmAtDestination("fm2", desk,
+            tuneHere = { effects += "phone $it" },
+            tuneThere = { d, id -> effects += "${d.id} $id"; Result.failure(IllegalStateException("offline")) },
+        )
+        assertTrue(result.isFailure)
+        assertEquals(listOf("desk fm2"), effects)
+    }
+
+    @Test fun selectingAStationLocallyStillTunesThisPhone() = runBlocking {
+        for (destination in listOf(null, phone)) {
+            val effects = ArrayList<String>()
+            tuneFmAtDestination("fm2", destination,
+                tuneHere = { effects += "phone $it" },
+                tuneThere = { _, _ -> error("Must not send a remote command") },
+            )
+            assertEquals(listOf("phone fm2"), effects)
+        }
+    }
+
     @Test
     fun aStationOnAnotherDeviceComesHereAsATuneInWithThatDevicePaused() {
         assertEquals(FmMove.TuneHere("fm1", desk), planFmMove(desk, phone, null))

@@ -1,28 +1,24 @@
 package pe.boniface.medu.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -48,7 +44,7 @@ import pe.boniface.medu.data.DeviceKind
 import pe.boniface.medu.data.Track
 
 /** The Devices sheet; with a [track] it plays just that track on the device picked ("Play on…"). */
-data class DevicePick(val track: Track? = null)
+data class DevicePick(val track: Track? = null, val includeOutputs: Boolean = false, val palette: Palette? = null)
 
 fun deviceIcon(d: Device): ImageVector = when {
     !d.online -> Icons.Rounded.Bedtime
@@ -72,6 +68,13 @@ fun deviceLine(d: Device): String {
 
 @Composable
 fun DevicesSheet(pick: DevicePick, onDismiss: () -> Unit) {
+    CompositionLocalProvider(LocalPalette provides (pick.palette ?: C.p)) {
+        DevicesSheetBody(pick, onDismiss)
+    }
+}
+
+@Composable
+private fun DevicesSheetBody(pick: DevicePick, onDismiss: () -> Unit) {
     val a = LocalActions.current
     val target by a.player.target.collectAsStateWithLifecycle()
     val activeId by a.player.activeId.collectAsStateWithLifecycle()
@@ -107,6 +110,19 @@ fun DevicesSheet(pick: DevicePick, onDismiss: () -> Unit) {
         error = if (failed != null && a.player.devices.value == null) failed.message ?: "Couldn't load your devices" else null
     }
     Sheet(onDismiss) {
+        if (pick.includeOutputs) {
+            val state by a.player.state.collectAsStateWithLifecycle()
+            val list = feed?.devices
+            val me = list?.firstOrNull { it.current }
+            if (state.remote == null || me != null) {
+                LocalAudioOutputs(active = state.remote == null) {
+                    if (state.remote != null && me != null) a.pickDevice(me, list, null)
+                    onDismiss()
+                }
+            } else {
+                Dim("Loading this phone's outputs…", Modifier.padding(horizontal = Gutter, vertical = Space.m))
+            }
+        }
         DevicesContent(pick, feed?.devices, error, target?.id, activeId, onDismiss) { forget = it }
     }
 }
@@ -121,8 +137,9 @@ fun DevicesContent(
     onDismiss: () -> Unit, onForget: (Device) -> Unit,
 ) {
     val a = LocalActions.current
+    val playback by a.player.state.collectAsStateWithLifecycle()
     Text(
-        if (pick.track != null) "Play “${pick.track.title}” on…" else "Devices",
+        if (pick.track != null) "Play “${pick.track.title}” on…" else if (pick.includeOutputs) "Other devices" else "Devices",
         color = C.p.text, style = Typo.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
         modifier = Modifier.padding(horizontal = Gutter, vertical = Space.s),
     )
@@ -137,24 +154,24 @@ fun DevicesContent(
             val currentId = targetId ?: activeId?.takeIf { id -> list.any { it.id == id } } ?: me?.id
             val current = list.firstOrNull { it.id == currentId }
             // Spotify lists only devices you can use: an offline one stays only while it has something to continue.
-            val others = list.filter { it.id != currentId && (it.online || it.current || it.resume != null) }
-            if (current != null) {
+            val others = list.filter { it.id != currentId && (!pick.includeOutputs || !it.current) && (it.online || it.current || it.resume != null) }
+            if (current != null && (!pick.includeOutputs || !current.current)) {
                 SubHeader("Current device")
-                DeviceRow(current, active = true) { onDismiss() }
+                DeviceRow(
+                    current, active = true,
+                    volume = if (pick.includeOutputs && playback.remote?.device?.id == current.id)
+                        ({ DestinationVolume(playback.remote) }) else null,
+                ) { onDismiss() }
             }
             if (others.isNotEmpty()) SubHeader("Select another device")
             for (d in others) {
                 DeviceRow(
                     d, active = false,
-                    action = when {
-                        pick.track != null -> null
-                        d.current -> "Play here" to { a.pickDevice(d, list, null); onDismiss() }
-                        !d.online && d.resume != null -> "Continue here" to { a.continueHere(d, list); onDismiss() }
-                        else -> null
-                    },
+                    resumable = pick.track == null && !d.online && d.resume != null,
                     onForget = if (pick.track == null && !d.online && !d.current) ({ onForget(d) }) else null,
                 ) {
-                    a.pickDevice(d, list, pick.track)
+                    if (pick.track == null && !d.online && d.resume != null) a.continueHere(d, list)
+                    else a.pickDevice(d, list, pick.track)
                     onDismiss()
                 }
             }
@@ -167,13 +184,14 @@ fun DevicesContent(
 }
 
 @Composable
-private fun DeviceRow(d: Device, active: Boolean, action: Pair<String, () -> Unit>? = null, onForget: (() -> Unit)? = null, onClick: () -> Unit) {
-    val onContinue = action?.second
+private fun DeviceRow(d: Device, active: Boolean, resumable: Boolean = false, volume: (@Composable () -> Unit)? = null, onForget: (() -> Unit)? = null, onClick: () -> Unit) {
     val usable = d.current || (d.online && d.controllable)
     ListRow(
         if (d.current) "This phone · ${d.name}" else d.name,
-        Modifier.dimmed(!usable && onContinue == null),
-        subtitle = deviceLine(d),
+        Modifier.dimmed(!usable && !resumable),
+        height = RowHeight.media,
+        subtitle = if (volume == null) deviceLine(d) else null,
+        supportingContent = volume,
         leading = {
             Box(
                 Modifier.size(Leading.art).clip(CircleShape).background(if (active) C.p.accent.copy(alpha = 0.18f) else C.p.raised),
@@ -186,33 +204,23 @@ private fun DeviceRow(d: Device, active: Boolean, action: Pair<String, () -> Uni
         leadingGap = Space.m,
         titleColor = if (active) C.p.accentInk else C.p.text,
         titleStyle = Typo.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-        trailing = if (onContinue == null && onForget == null) null else ({
-            if (onContinue != null) Row(
-                Modifier.clip(RoundedCornerShape(16.dp)).background(C.p.accent).clickable(onClick = onContinue).padding(horizontal = Space.m, vertical = Space.s),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Space.xs),
-            ) {
-                Icon(Icons.Rounded.PlayArrow, null, tint = C.p.onAccent, modifier = Modifier.size(16.dp))
-                Text(action!!.first, color = C.p.onAccent, style = Typo.labelLarge)
-            }
+        trailing = if (onForget == null) null else ({
             // The ⋮ ends the row on the icon-button edge, like every row's "…" (UI-SPEC V16).
-            if (onForget != null) {
-                var open by remember { mutableStateOf(false) }
-                Box {
-                    androidx.compose.material3.IconButton(onClick = { open = true }) {
-                        Icon(androidx.compose.material.icons.Icons.Rounded.MoreVert, "More for ${d.name}", tint = C.p.textDim)
-                    }
-                    AppMenu(open, onDismiss = { open = false }) {
-                        androidx.compose.material3.DropdownMenuItem(
-                            text = { Text("Forget device", color = C.p.danger) },
-                            onClick = { open = false; onForget() },
-                        )
-                    }
+            var open by remember { mutableStateOf(false) }
+            Box {
+                androidx.compose.material3.IconButton(onClick = { open = true }) {
+                    Icon(androidx.compose.material.icons.Icons.Rounded.MoreVert, "More for ${d.name}", tint = C.p.textDim)
+                }
+                AppMenu(open, onDismiss = { open = false }) {
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text("Forget device", color = C.p.danger) },
+                        onClick = { open = false; onForget() },
+                    )
                 }
             }
         }),
         endPadding = if (onForget != null) IconButtonEdge else Gutter,
-        enabled = usable || active,
+        enabled = usable || active || resumable,
         onClick = onClick,
     )
 }

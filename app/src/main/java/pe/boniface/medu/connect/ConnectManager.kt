@@ -97,6 +97,8 @@ class ConnectManager(
     private val commands = CommandQueue(scope)
     private val repo = DeviceRepository(scope, sockets, ::onList, onAuthFailure, log, pollMs, reconnectMs)
     private var foreground = false
+    /** Music plays here, or a station is on: the feed stays up with the app out of sight, so another device can change the station. */
+    private var playingHere = false
     private var watchers = 0
     private var tick: Job? = null
     private var tickAt: Long? = null
@@ -126,6 +128,13 @@ class ConnectManager(
     /** The app is visible (the feed runs on a MĒDU Server) or not. */
     fun setForeground(on: Boolean) {
         foreground = on
+        updateFeed()
+    }
+
+    /** This phone plays music, or is on a station (screen locked or app minimised included). */
+    fun setPlayingHere(on: Boolean) {
+        if (playingHere == on) return
+        playingHere = on
         updateFeed()
     }
 
@@ -492,13 +501,17 @@ class ConnectManager(
         }
     }
 
-    /** MĒDU Server: listen while the app is visible or follows a device. Plain Jellyfin: poll only while needed. */
+    /**
+     * MĒDU Server: listen while the app is visible, follows a device, or plays here (a station
+     * moved or changed from another device arrives on this feed, locked or not). Plain Jellyfin:
+     * poll only while needed.
+     */
     private fun updateFeed() {
         val s = current
         val a = api
         val following = _state.value.followingId != null
         val socket = a?.devicesSocketUrl() != null
-        val want = s != null && if (socket) foreground || following else following || watchers > 0
+        val want = s != null && if (socket) foreground || following || playingHere else following || watchers > 0
         repo.run(if (want) s else null, a)
     }
 

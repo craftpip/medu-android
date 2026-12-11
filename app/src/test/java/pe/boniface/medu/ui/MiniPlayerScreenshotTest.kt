@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
@@ -61,6 +62,7 @@ class MiniPlayerScreenshotTest {
     @Test fun tintedPlaying() = tinted("tinted-playing", Fixtures.local())
     @Test fun tintedPlayingLight() = tinted("tinted-playing-light", Fixtures.local(), dark = false)
     @Test fun tintedNoArt() = tinted("tinted-no-art", Fixtures.local(Fixtures.noArt))
+    @Test fun playlistSource() = shot("playlist-source", Fixtures.local().copy(source = pe.boniface.medu.data.PlaybackSource("Playlist", "Evening favorites", "p1")))
     @Test fun localPlaying() = shot("local-playing", Fixtures.local())
     @Test fun localPaused() = shot("local-paused", Fixtures.local(playing = false))
     @Test fun localBuffering() = shot("local-buffering", Fixtures.local(playing = false, buffering = true))
@@ -70,6 +72,26 @@ class MiniPlayerScreenshotTest {
     @Test fun localNoArtist() = shot("local-no-artist", Fixtures.local(Fixtures.noArtist))
     @Test fun followingNoArtist() = shot("following-no-artist", Fixtures.following(Fixtures.noArtist))
     @Test fun following() = shot("following", Fixtures.following())
+    @Test fun followingFmUsesDeviceOnSecondLine() {
+        val remote = Fixtures.following().let { it.copy(remote = it.remote!!.copy(
+            fm = pe.boniface.medu.data.TunedStation("fm1", "Bravo", "92.3"),
+        )) }
+        compose.setContent { Themed(true) { MiniPlayerContent(remote, 71_000, MiniActions(), fm = station) } }
+        compose.onNodeWithText("Playing on Desktop").assertExists()
+        compose.onNodeWithTag("mini-artist").assertDoesNotExist()
+        compose.onNodeWithTag("mini-source").assertDoesNotExist()
+    }
+
+    @Test fun queueSourceNeverAddsThirdLine() {
+        compose.setContent { Themed(true) { MiniPlayerContent(
+            Fixtures.local().copy(source = pe.boniface.medu.data.PlaybackSource("Playlist", "Evening favorites")),
+            71_000, MiniActions(),
+        ) } }
+        compose.onNodeWithText(Fixtures.song.artist).assertExists()
+        compose.onNodeWithText("Playlist · Evening favorites").assertDoesNotExist()
+        compose.onNodeWithTag("mini-source").assertDoesNotExist()
+    }
+
     @Test fun followingPaused() = shot("following-paused", Fixtures.following(playing = false))
     @Test fun followingLong() = shot("following-long", Fixtures.following(Fixtures.long, name = "Living-room PC with a very long name"))
     @Test fun lastState() = shot("last-state", Fixtures.lastState())
@@ -145,14 +167,15 @@ class MiniPlayerScreenshotTest {
     @Test
     fun textBlockIsCentredOnTheArtAndNothingMoves() {
         compose.setContent { Themed(true) { MiniPlayerContent(shown.value, 71_000, MiniActions()) } }
-        val states = listOf(Fixtures.local(), Fixtures.following(), Fixtures.lastState(), Fixtures.local(buffering = true, playing = false), Fixtures.local(Fixtures.noArtist), Fixtures.following(Fixtures.noArtist))
+        val states = listOf(Fixtures.local(), Fixtures.local().copy(source = pe.boniface.medu.data.PlaybackSource("Playlist", "Evening favorites")), Fixtures.following(), Fixtures.lastState(), Fixtures.local(buffering = true, playing = false), Fixtures.local(Fixtures.noArtist), Fixtures.following(Fixtures.noArtist))
         val all = states.map(::measure)
         for ((i, b) in all.withIndex()) {
             val off = centre(b.text) - centre(b.art)
             assertTrue("state $i: text centre is $off from the art's", off.value in -1f..1f)
         }
-        // Two lines locally, three while following: the block grows symmetrically.
-        assertTrue(all[1].text.second - all[1].text.first > all[0].text.second - all[0].text.first + 10.dp)
+        // Queue sources add no third line; a remote destination replaces the second line.
+        assertEquals(all[0].text, all[1].text)
+        assertEquals(all[0].text, all[2].text)
         for (b in all.drop(1)) {
             assertEquals(all[0].art, b.art)
             assertEquals(all[0].progress, b.progress)

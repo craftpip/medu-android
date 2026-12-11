@@ -58,6 +58,7 @@ fun ListRow(
     titleMarks: (@Composable RowScope.() -> Unit)? = null,
     enabled: Boolean = true,
     onLongClick: (() -> Unit)? = null,
+    supportingContent: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val click = when {
@@ -90,6 +91,7 @@ fun ListRow(
             if (!subtitle.isNullOrEmpty()) {
                 Text(subtitle, color = subtitleColor, style = Typo.bodyMedium, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis)
             }
+            supportingContent?.invoke()
         }
         if (trailing != null) {
             Spacer(Modifier.width(Space.s))

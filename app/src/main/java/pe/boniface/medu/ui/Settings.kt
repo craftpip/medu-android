@@ -96,7 +96,7 @@ fun SettingsScreen() {
                 Action("Sign Out", danger = true) { confirmSignOut = true }
             }
 
-            Group("Library", if (medu) "Each library keeps its own queue, radios and playlists. Switching library hides them, never deletes them. All Libraries shows everything. Downloads always show."
+            Group("Library", if (medu) "Each library keeps its own queue, mixes and playlists. Switching library hides them, never deletes them. All Libraries shows everything. Downloads always show."
                 else "Each library keeps its own queue. Switching library hides it, never deletes it. Playlists and downloads always show.") {
                 val options = libraryChoices((libs as? Load.Ready)?.value, s.libraryId, s.libraryName)
                 options.forEach { (id, name) ->
