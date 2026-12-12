@@ -594,12 +594,12 @@ private val MiniStrip = Space.s + 2.dp + Space.xs
 @Composable
 private fun MiniTitle(text: String, modifier: Modifier = Modifier) = Text(
     text, color = C.p.text, style = Typo.bodyMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
-    modifier = modifier,
+    modifier = modifier.oneLine(Typo.bodyMedium.copy(fontWeight = FontWeight.SemiBold)),
 )
 
 @Composable
 private fun MiniArtist(text: String, modifier: Modifier = Modifier) =
-    Text(text, color = C.p.textDim, style = Typo.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+    Text(text, color = C.p.textDim, style = Typo.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier.oneLine(Typo.bodySmall))
 
 /** Keep the mini player's existing fixed height while only drawing its title and second line. */
 @Composable
@@ -923,7 +923,7 @@ private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dia
         val currentFm by rememberUpdatedState(fm)
         Box(Modifier.fillMaxWidth().orbitsTitle(vis)) {
         Row(
-            Modifier.fillMaxWidth().orbitsTitleMotion(vis).then(
+            Modifier.fillMaxWidth().height(titleBlockHeight()).orbitsTitleMotion(vis).then(
                 if (vis != null) Modifier.pointerInput(Unit) {
                     swipeTitle(vis, swipeScope, key = { current.track?.id to currentFm.liveId }, next = a.player::next, previous = a.player::previousTrack)
                 } else Modifier,
@@ -935,7 +935,7 @@ private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dia
                 val haptic = LocalHapticFeedback.current
                 Text(
                     t.title, color = C.p.text, style = Typo.headlineSmall, maxLines = 1, textAlign = TextAlign.Start,
-                    modifier = Modifier.fadingMarquee(t.title, Typo.headlineSmall).pointerInput(t.id) {
+                    modifier = Modifier.oneLine(Typo.headlineSmall).fadingMarquee(t.title, Typo.headlineSmall).pointerInput(t.id) {
                         detectTapGestures(onLongPress = { if (!station) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); a.trackMenu = TrackMenu(t) } })
                     },
                 )
@@ -949,7 +949,7 @@ private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dia
                 Text(
                     // The meter's reading while it shows; on a station, who is on air (the station is named above).
                     line, color = C.p.textDim, style = Typo.bodyLarge, maxLines = 1, textAlign = TextAlign.Start,
-                    modifier = Modifier.fadingMarquee(line, Typo.bodyLarge).testTag("np-artist").then(
+                    modifier = Modifier.oneLine(Typo.bodyLarge).fadingMarquee(line, Typo.bodyLarge).testTag("np-artist").then(
                         t.artistId?.takeIf { !fm.live }?.let { id ->
                             Modifier.combinedClickable(onLongClick = { a.trackMenu = TrackMenu(t) }) { a.nav.go(Route.Artist(id)); onClose() }
                         } ?: Modifier.pointerInput(t.id, station) {
@@ -978,6 +978,28 @@ private fun Artwork(state: PlayerUi, onClose: () -> Unit, fm: FmUi = FmUi(), dia
         Spacer(Modifier.height(Space.l))
     }
 }
+
+/**
+ * How tall one line of [style] is in Latin letters: the height every line of it gets, in any
+ * script. A Japanese title (or emoji) comes from a fallback font with taller metrics; without
+ * this its line grew, and moved the title block (and Orbits' place for it, and its button).
+ */
+@Composable
+internal fun lineHeight(style: TextStyle): androidx.compose.ui.unit.Dp {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(style, measurer, density) { with(density) { measurer.measure("Hg", style, maxLines = 1).size.height.toDp() } }
+}
+
+/** One line of [style], [lineHeight] tall whatever the script, the text centred in it. */
+@Composable
+internal fun Modifier.oneLine(style: TextStyle): Modifier =
+    height(lineHeight(style)).wrapContentHeight(Alignment.CenterVertically, unbounded = true)
+
+/** The title block under the cover (title, the line under it, the heart beside them): one fixed height, also Orbits' place for it. */
+@Composable
+internal fun titleBlockHeight(): androidx.compose.ui.unit.Dp =
+    maxOf(HeartSlot, lineHeight(Typo.headlineSmall) + Space.xs + lineHeight(Typo.bodyLarge))
 
 /** From the cover to its title. */
 private val TitleGap = Space.xl

@@ -97,8 +97,6 @@ class OrbitsMode(private val scope: CoroutineScope) {
     /** Where the title block rests in the player, and where it sits in the picture (in the window). */
     var titleAt by mutableStateOf<Rect?>(null)
     var targetAt by mutableStateOf<Rect?>(null)
-    /** The title block's height, for the picture's place for it. */
-    var titleHeight by mutableStateOf(0)
     // The seek bar and the play button: where they rest in the player, and where they go in the picture.
     var barAt by mutableStateOf<Rect?>(null)
     var barTargetAt by mutableStateOf<Rect?>(null)
@@ -235,7 +233,7 @@ internal suspend fun PointerInputScope.swipeTitle(
 /** The title block's place and motion: put on the box that holds it (measured unmoved), the motion on its content. */
 internal fun Modifier.orbitsTitle(mode: OrbitsMode?): Modifier =
     if (mode == null) this else this
-        .onGloballyPositioned { c -> windowRect(c)?.let { mode.titleAt = it }; mode.titleHeight = c.size.height }
+        .onGloballyPositioned { c -> windowRect(c)?.let { mode.titleAt = it } }
 
 internal fun Modifier.orbitsTitleMotion(mode: OrbitsMode?): Modifier =
     if (mode == null) this else graphicsLayer {
@@ -320,9 +318,9 @@ internal fun OrbitsChrome(mode: OrbitsMode, state: PlayerUi, fm: FmUi, station: 
             ),
     ) {
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().navigationBarsPadding().padding(horizontal = Gutter).padding(bottom = Space.xl)) {
-            // Where the title glides to; the play button where the heart was.
-            val h = with(density) { mode.titleHeight.toDp() }
-            Box(Modifier.fillMaxWidth().height(h).testTag("np-orbits-title").onGloballyPositioned { c -> windowRect(c)?.let { mode.targetAt = it } }) {
+            // Where the title glides to (a fixed height, whatever the title's script); the play
+            // button where the heart was. Laid out from the bottom, so neither depends on the text.
+            Box(Modifier.fillMaxWidth().height(titleBlockHeight()).testTag("np-orbits-title").onGloballyPositioned { c -> windowRect(c)?.let { mode.targetAt = it } }) {
                 // The player's own play button glides here (see Controls): this is where, and its touch.
                 Box(
                     Modifier.align(Alignment.CenterEnd).size(48.dp)

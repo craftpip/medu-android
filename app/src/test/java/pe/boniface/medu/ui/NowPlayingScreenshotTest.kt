@@ -319,4 +319,36 @@ class NowPlayingScreenshotTest {
             QueueRowPreview(Fixtures.song)
         }
     }
+
+    /** A title in another script (Japanese here) sits exactly where a Latin one does, in the player and in Orbits. */
+    @Test fun aJapaneseTitleSitsWhereALatinOneDoes() {
+        val latin = Fixtures.local()
+        val mixed = Fixtures.local(Fixtures.song.copy(title = "Illusionary Daytime 幻想の昼下がり", album = "幻想の昼下がり", artist = "ユリカ & Lazer"))
+        val shown = mutableStateOf(latin)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { WithApp(true) { CompositionLocalProvider(LocalOrbitsStill provides true) { NowPlaying(shown.value) {} } } }
+        compose.mainClock.advanceTimeBy(800)
+        fun b(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).getBoundsInRoot()
+        val tags = listOf("np-title", "np-play", "np-bar-motion", "np-orbits-title", "np-orbits-play", "np-orbits-bar")
+        fun both(): List<Map<String, DpRect>> = listOf(latin, mixed).map { s ->
+            shown.value = s
+            compose.mainClock.advanceTimeBy(1_000)
+            tags.filter { compose.onAllNodesWithTag(it, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }.associateWith { b(it) }
+        }
+        val player = both()
+        assertEquals("in the player", player[0], player[1])
+        compose.onNodeWithTag("np-art").performTouchInput { doubleClick() }
+        compose.mainClock.advanceTimeBy(1_000)
+        // Title, play button and bar: the same places whatever the title's script.
+        val orbits = both()
+        assertEquals("in Orbits", orbits[0], orbits[1])
+        assertEquals(orbits[1]["np-orbits-title"]!!.top.value, orbits[1]["np-title"]!!.top.value, 0.5f)
+        assertEquals(orbits[1]["np-orbits-play"]!!.top.value, orbits[1]["np-play"]!!.top.value, 0.5f)
+        // And back.
+        compose.onRoot().performTouchInput { doubleClick(center.copy(y = height * 0.3f)) }
+        compose.mainClock.advanceTimeBy(1_000)
+        val back = both()
+        assertEquals("back in the player", back[0], back[1])
+        assertEquals(player[0], back[0])
+    }
 }
