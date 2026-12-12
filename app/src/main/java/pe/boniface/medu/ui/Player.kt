@@ -1594,16 +1594,23 @@ private val ClearPad = 10.dp
 @Composable
 private fun QueueNote(text: String) = Dim(text, Modifier.padding(horizontal = Space.s, vertical = Space.s))
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QueueRow(t: pe.boniface.medu.data.Track, current: Boolean, playing: Boolean, dim: Boolean, onClick: () -> Unit, onMore: (() -> Unit)? = null, showDuration: Boolean = true) {
+    val haptic = LocalHapticFeedback.current
     Row(
         Modifier
             .fillMaxWidth()
             .height(RowHeight.media)
             .clip(RoundedCornerShape(Radius.m))
             .background(if (current) C.p.accent.copy(alpha = 0.14f) else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(start = Space.s, end = if (onMore != null) 0.dp else Space.s),
+            // No ⋯ button: a long press opens the song's menu.
+            .combinedClickable(
+                onClick = onClick,
+                onLongClickLabel = if (onMore != null) "More options" else null,
+                onLongClick = onMore?.let { m -> { haptic.performHapticFeedback(HapticFeedbackType.LongPress); m() } },
+            )
+            .padding(horizontal = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(Leading.art).dimmed(dim), contentAlignment = Alignment.Center) {
@@ -1618,7 +1625,6 @@ private fun QueueRow(t: pe.boniface.medu.data.Track, current: Boolean, playing: 
             Text(t.artist, color = C.p.textDim, style = Typo.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (showDuration && t.durationMs > 0) Text(formatTime(t.durationMs), color = C.p.textFaint, style = Typo.labelMedium, modifier = Modifier.dimmed(dim).padding(start = Space.s))
-        if (onMore != null) IconButton(onClick = onMore) { Icon(Icons.Rounded.MoreHoriz, "More", tint = C.p.textDim) }
     }
 }
 

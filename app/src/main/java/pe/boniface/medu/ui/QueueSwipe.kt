@@ -134,8 +134,10 @@ fun SwipeRemoveRow(onRemove: () -> Unit, modifier: Modifier = Modifier, previewO
                         val d = change.positionChange()
                         when (axis) {
                             SwipeAxis.Undecided -> {
-                                // Another handler (the list scrolling) took it: hands off.
+                                // Another handler (the list scrolling) took it, or it was held
+                                // long enough to open the song's menu: hands off.
                                 if (change.isConsumed) break
+                                if (change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) break
                                 dx += d.x
                                 dy += d.y
                                 axis = swipeAxis(dx, dy, viewConfiguration.touchSlop)

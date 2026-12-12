@@ -77,7 +77,6 @@ import pe.boniface.medu.ui.design.Leading
 import pe.boniface.medu.ui.design.ListRow
 import pe.boniface.medu.ui.design.Radius
 import pe.boniface.medu.ui.design.RowHeight
-import pe.boniface.medu.ui.design.RowMore
 import pe.boniface.medu.ui.design.Space
 import pe.boniface.medu.ui.design.Typo
 
@@ -332,12 +331,12 @@ fun TrackRow(
             }
             DownloadMark(downloads.state(track.id))
         },
-        trailing = {
-            if (!showArt && track.durationMs > 0) Text(formatTime(track.durationMs), color = C.p.textFaint, style = Typo.labelMedium)
-            RowMore(onMore)
-        },
-        endPadding = IconButtonEdge,
+        // No ⋯ button: a long press opens the song's menu.
+        trailing = if (!showArt && track.durationMs > 0) {
+            { Text(formatTime(track.durationMs), color = C.p.textFaint, style = Typo.labelMedium) }
+        } else null,
         onLongClick = onMore,
+        onLongClickLabel = "More options",
         onClick = onClick,
     )
 }

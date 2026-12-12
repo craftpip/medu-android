@@ -62,12 +62,18 @@ fun ListRow(
     titleMarks: (@Composable RowScope.() -> Unit)? = null,
     enabled: Boolean = true,
     onLongClick: (() -> Unit)? = null,
+    /** What a long press does, for TalkBack ("More options"). */
+    onLongClickLabel: String? = null,
     supportingContent: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val click = when {
         onClick == null && onLongClick == null -> Modifier
-        onLongClick != null -> Modifier.combinedClickable(enabled = enabled, onClick = onClick ?: {}, onLongClick = onLongClick)
+        onLongClick != null -> Modifier.combinedClickable(
+            enabled = enabled, onClick = onClick ?: {}, onLongClickLabel = onLongClickLabel,
+            onLongClick = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onLongClick() },
+        )
         else -> Modifier.clickable(enabled = enabled, onClick = onClick!!)
     }
     Row(
@@ -114,12 +120,6 @@ fun RowIcon(icon: ImageVector, tint: Color = C.p.textDim) {
 @Composable
 fun RowChevron() {
     Icon(Icons.Rounded.ChevronRight, null, tint = C.p.textFaint, modifier = Modifier.size(Leading.icon))
-}
-
-/** The "…" button at the end of a row (use with endPadding = [IconButtonEdge]). */
-@Composable
-fun RowMore(onClick: () -> Unit) {
-    IconButton(onClick = onClick) { Icon(Icons.Rounded.MoreHoriz, "More", tint = C.p.textDim) }
 }
 
 /**
