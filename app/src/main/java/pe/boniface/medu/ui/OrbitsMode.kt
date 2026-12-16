@@ -258,7 +258,7 @@ internal fun OrbitsPicture(mode: OrbitsMode, state: PlayerUi, art: ArtInk) {
     if (LocalOrbitsStill.current) {
         Box(fadeIn.testTag("np-orbits").drawBehind {
             drawRect(Brush.verticalGradient(listOf(art.bg.value.copy(alpha = 1f).let { lerpBlack(it, 0.7f) }, lerpBlack(art.deep.value, 0.55f))))
-            drawCircle(Brush.radialGradient(listOf(art.accent.value.copy(alpha = 0.35f), Color.Transparent), center, size.minDimension * 0.45f), size.minDimension * 0.45f)
+            if (size.minDimension > 0f) drawCircle(Brush.radialGradient(listOf(art.accent.value.copy(alpha = 0.35f), Color.Transparent), center, size.minDimension * 0.45f), size.minDimension * 0.45f)
         })
         return
     }

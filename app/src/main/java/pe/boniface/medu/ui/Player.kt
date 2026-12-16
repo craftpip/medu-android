@@ -811,7 +811,8 @@ fun NowPlaying(state: PlayerUi, onClose: () -> Unit) {
                 Modifier.weight(1f).fillMaxWidth().testTag("np-body")
                     .onGloballyPositioned { body = it }
                     .drawBehind {
-                        glowAt?.let { at ->
+                        // A cover not laid out yet has no width, and a gradient of radius 0 crashes Android.
+                        glowAt?.takeIf { it.width > 0f }?.let { at ->
                             val r = at.width * 0.85f
                             val g = glow.value.let { it.copy(alpha = it.alpha * (1f - vis.fade())) }
                             drawCircle(Brush.radialGradient(listOf(g.copy(alpha = 0.24f), g.copy(alpha = 0f)), at.center, r), r, at.center)
