@@ -249,6 +249,8 @@ class Fm(private val app: AppContainer) {
     val duck: StateFlow<Float> = _duck
 
     val isLive: Boolean get() = live != null
+    /** A station is coming in (not live yet). */
+    val tuningIn: Boolean get() = tuneJob?.isActive == true
 
     /** The station this phone is tuned to, for playback reports (so other devices show it as live); null when not. */
     val tuned: TunedStation? get() = live?.tag

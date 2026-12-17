@@ -452,22 +452,32 @@ class Actions(
             local.track != null -> me
             else -> active
         }
+        // A second press while the music is on its way there would move it again, from an older place.
+        if (movingTo == d.id) return@act
         // Show the pick at once; it holds until the server's active device agrees (or the move fails).
         player.pinTo(d)
-        if (source != null && (source.playing != null || source.current)) {
-            val moved = player.transfer(d, source)
-            moved.onFailure {
-                android.util.Log.i("MEDU", "Devices: transfer to ${d.name} failed (${it.message})")
-                // Nothing there to move (409): just control it from now on. Anything else: the move failed.
-                if ((it as? pe.boniface.medu.data.ApiException)?.code != 409) {
-                    player.transferFailed()
-                    return@act
-                }
-            }
-            if (source.current) player.pauseLocal()
+        // Your music goes there: what plays (or waits) here or on the device followed; failing
+        // that (nothing here, nothing followed) the account's last music, as the server shows it.
+        val from = source?.takeIf { it.playing != null || it.current }
+        val wasPlayingHere = from?.current == true && player.local.isPlaying
+        // Silent here at once, not after the server has passed the music on (that took 9 s once).
+        if (wasPlayingHere) player.pauseLocal()
+        movingTo = d.id
+        toast("Moving the music to ${d.name}")
+        val moved = try { player.transfer(d, from) } finally { if (movingTo == d.id) movingTo = null }
+        moved.onFailure {
+            android.util.Log.i("MEDU", "Devices: transfer to ${d.name} failed (${it.message})")
+            // Nothing anywhere to move (409): just control it from now on. Anything else: the move failed.
+            if ((it as? pe.boniface.medu.data.ApiException)?.code == 409) return@act toast("Controlling ${d.name}")
+            player.transferFailed()
+            if (wasPlayingHere && !player.local.isPlaying) player.toggle()
+            return@act toast("Could not move the music to ${d.name}: ${it.message ?: "no answer"}")
         }
         toast("Playing on ${d.name}")
     }
+
+    /** The device the music is being moved to by a pick in the Devices sheet, while it is. */
+    private var movingTo: String? = null
 
     /** "This phone · Play here": move what [from] plays (or played last) to this phone. */
     private suspend fun playHere(b: MusicBackend, all: List<Device>, from: Device?) {

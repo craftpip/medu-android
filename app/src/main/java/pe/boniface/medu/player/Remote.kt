@@ -131,6 +131,11 @@ class RemoteLink(
 
     private var backend: MusicBackend? = null
     private var enabled = false
+    /**
+     * Bumped by every Play, Pause and Stop: a Play still fetching its tracks when a later one of
+     * those arrives gives way (it would otherwise start the music after the Stop that moved it on).
+     */
+    private var commands = 0
     private var socket: WebSocket? = null
     private var connecting: Job? = null
     private var keepAlive: Job? = null
@@ -332,8 +337,14 @@ class RemoteLink(
 
     private fun playstate(cmd: RemoteCommand.Playstate) {
         when (cmd.command) {
-            "PlayPause" -> if (player.isPlaying) player.pause() else resume()
-            "Pause" -> player.pause()
+            // Meant to play counts as playing: while it buffers, PlayPause is a pause.
+            "PlayPause" -> if (player.playWhenReady) { commands++; player.pause(); app.fm.quiet() } else resume()
+            "Pause" -> {
+                commands++
+                player.pause()
+                // A station still tuning in would start once it comes in.
+                app.fm.quiet()
+            }
             "Unpause" -> resume()
             // On a station, Next and Previous from another device go up and down the dial, as here.
             "NextTrack" -> if (app.fm.skipsStations()) app.fm.scan(true) else player.seekToNext()
@@ -343,12 +354,14 @@ class RemoteLink(
                 // The music moved to another device: stop here, keeping the queue to continue later.
                 val id = player.currentMediaItem?.mediaId
                 val pos = player.currentPosition
-                // A station moved away goes with its songs: none is left here to play as an ordinary song.
-                if (app.fm.isLive || player.currentMediaItem?.let(Fm::fromStation) == true) app.fm.stop()
+                commands++
+                // A station moved away goes with its songs (or one still tuning in): none is left
+                // here to play as an ordinary song.
+                if (app.fm.isLive || app.fm.tuningIn || player.currentMediaItem?.let(Fm::fromStation) == true) app.fm.stop()
                 player.pause()
                 player.stop()
                 val b = backend
-                if (b != null && id != null) main.launch { withContext(Dispatchers.IO) { runCatching { b.reportStopped(id, pos) } } }
+                if (b != null && id != null) ReportLane.send { b.reportStopped(id, pos) }
             }
         }
     }
@@ -363,12 +376,18 @@ class RemoteLink(
 
     private fun play(cmd: RemoteCommand.Play) {
         val b = backend ?: return
+        val now = cmd.mode == "PlayNow" || player.mediaItemCount == 0
+        if (now) commands++
+        val mine = commands
         main.launch {
             val tracks = withContext(Dispatchers.IO) { runCatching { b.tracksById(cmd.ids) }.getOrDefault(emptyList()) }
             val pairs = tracks.mapNotNull { t -> PlayerConnection.playable(app, t)?.let { t to it } }
             if (pairs.isEmpty()) return@launch
+            if (now && mine != commands) {
+                android.util.Log.i("MEDU", "Party: a Play gave way to a later command")
+                return@launch
+            }
             val items = pairs.map { it.second }
-            val now = cmd.mode == "PlayNow" || player.mediaItemCount == 0
             if (now) {
                 val wanted = cmd.ids.getOrNull(cmd.startIndex)
                 val start = pairs.indexOfFirst { it.first.id == wanted }.coerceAtLeast(0)

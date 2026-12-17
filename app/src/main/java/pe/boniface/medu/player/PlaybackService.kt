@@ -590,9 +590,9 @@ class PlaybackService : MediaSessionService() {
                     return@launch
                 }
                 val pos = player.currentPosition
-                val paused = !player.isPlaying
+                val paused = !meantToPlay()
                 val state = playState()
-                io.launch { runCatching { b.reportProgress(id, pos, paused, state) } }
+                ReportLane.send { b.reportProgress(id, pos, paused, state) }
             }
         }
 
@@ -611,10 +611,8 @@ class PlaybackService : MediaSessionService() {
             // hid that, so no start report went out and other devices saw the new track only
             // at the next 10 s progress tick.
             val playing = player.playWhenReady
-            io.launch {
-                runCatching { if (prev != null) backend.reportStopped(prev.id, prevPos) }
-                runCatching { if (next != null && playing) backend.reportStart(next.id, state) }
-            }
+            if (prev != null) ReportLane.send { backend.reportStopped(prev.id, prevPos) }
+            if (next != null && playing) ReportLane.send { backend.reportStart(next.id, state) }
             started = if (next != null && playing) next.id else null
             saveSoon(player)
         }
@@ -628,10 +626,21 @@ class PlaybackService : MediaSessionService() {
             player.volume = normalLevel(current) * app.fm.music.value * app.fm.duck.value * (crossfader?.incoming ?: 1f) * app.output.gain.value
         }
 
+        /**
+         * Playing as far as anyone else can tell: asked to play and not at the end. Buffering, a
+         * crossfade's seek or a station coming back in are not a pause; reported as one, the
+         * server saw this phone stop and start again on every stall and handed the active
+         * device back and forth.
+         */
+        fun meantToPlay(): Boolean = player.playWhenReady &&
+            player.playbackState != Player.STATE_ENDED && player.playbackState != Player.STATE_IDLE
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val t = current ?: player.currentMediaItem?.let(PlayerConnection::trackOf)?.also { current = it }
             lastPos = player.currentPosition
             saveSoon(player)
+            // A stall while meant to play: nothing changed for anyone else, and the 10 s reports go on.
+            if (!isPlaying && meantToPlay() && ticker?.isActive == true) return
             ticker?.cancel()
             if (isPlaying) {
                 applyGain()
@@ -643,7 +652,8 @@ class PlaybackService : MediaSessionService() {
                         val b = app.backend.value
                         val id = current?.id
                         val state = playState()
-                        if (b != null && id != null) io.launch { runCatching { b.reportProgress(id, lastPos, false, state) } }
+                        val pos = lastPos
+                        if (b != null && id != null) ReportLane.send { b.reportProgress(id, pos, false, state) }
                         saveSoon(player)
                     }
                 }
@@ -655,10 +665,11 @@ class PlaybackService : MediaSessionService() {
             if (isPlaying && started != t.id) {
                 // Loaded paused (a restored queue, or a play command from another device) and now playing.
                 started = t.id
-                io.launch { runCatching { backend.reportStart(t.id, state); backend.reportProgress(t.id, pos, false, state) } }
+                ReportLane.send { backend.reportStart(t.id, state); backend.reportProgress(t.id, pos, false, state) }
                 return
             }
-            io.launch { runCatching { backend.reportProgress(t.id, pos, paused = !isPlaying, state = state) } }
+            val paused = !isPlaying
+            ReportLane.send { backend.reportProgress(t.id, pos, paused = paused, state = state) }
         }
 
         override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {

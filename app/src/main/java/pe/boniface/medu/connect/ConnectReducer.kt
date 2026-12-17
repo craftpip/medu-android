@@ -31,7 +31,7 @@ sealed interface Mode {
 data class PendingTransfer(val to: String?, val from: String?, val sinceMs: Long)
 
 /** How long a [PendingTransfer] waits for the server to make its target active before it is given up. */
-const val TRANSFER_TIMEOUT_MS = 10_000L
+const val TRANSFER_TIMEOUT_MS = 30_000L
 
 /**
  * The followed device stopped (the server's active device became null) and has nothing to show:
