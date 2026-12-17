@@ -78,7 +78,7 @@ data class TunedStation(val id: String, val name: String, val frequency: String 
  * or by moving a device that is on a station): [request] is unique to the ask, [at] its time
  * (epoch s). The MĒDU app on that device tunes in itself, once per request.
  */
-data class TuneRequest(val stationId: String, val request: String, val at: Double, /** Paused on its way here: it arrives paused. */ val paused: Boolean = false)
+data class TuneRequest(val stationId: String, val request: String, val at: Double, /** Paused on its way here: it arrives paused. */ val paused: Boolean = false, /** Only the schedule changed: nothing to start playing for. */ val reread: Boolean = false)
 
 /** What `POST /devices/transfer` did: [stationId] when the source was on an FM station, which moved as a station (a tune request), not as its song. */
 data class Moved(val stationId: String? = null)
@@ -302,6 +302,7 @@ internal data class PartyDeviceBody(
 internal data class PartyTuneBody(
     @SerialName("station_id") val stationId: String = "",
     val paused: Boolean = false,
+    val reread: Boolean = false,
     val request: String = "",
     val at: Double = 0.0,
 )
@@ -394,7 +395,7 @@ private fun deviceBodies(body: PartyDevicesBody, image: CoverUrl): List<Device> 
             active = d.active == true,
             shuffle = d.shuffle,
             repeatMode = repeatFromWord(d.repeat),
-            tune = d.tune?.takeIf { it.stationId.isNotEmpty() && it.request.isNotEmpty() }?.let { TuneRequest(it.stationId, it.request, it.at, it.paused) },
+            tune = d.tune?.takeIf { it.stationId.isNotEmpty() && it.request.isNotEmpty() }?.let { TuneRequest(it.stationId, it.request, it.at, it.paused, it.reread) },
         )
     }
 }

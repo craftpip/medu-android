@@ -190,7 +190,12 @@ class AppContainer(
                 android.util.Log.i("MEDU", "MĒDU FM: asked to tune in to $id")
                 if (connect.target.value != null) player.pinTo(null)
                 // Already on it: the studio changed what it plays, so its plan is read again.
-                if (fm.isOn(id)) fm.refresh() else fm.tuneIn(id, paused = list?.me?.tune?.paused == true)
+                val tune = list?.me?.tune
+                if (fm.isOn(id)) {
+                    fm.refresh()
+                    // Asked for by the listener, not the studio: it plays, also when it was paused here.
+                    if (tune?.reread != true && tune?.paused != true) fm.playOn()
+                } else if (tune?.reread != true) fm.tuneIn(id, paused = tune?.paused == true)
             }
         }
         downloads = Downloads(context) { _backend.value }.also {

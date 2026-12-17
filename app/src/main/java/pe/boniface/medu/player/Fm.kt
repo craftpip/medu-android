@@ -760,6 +760,12 @@ class Fm(private val app: AppContainer) {
         }
     }
 
+    /** The station here (or coming in) was asked for again: it plays, if it was paused. */
+    fun playOn() {
+        if (arrive(paused = false)) return
+        if (player?.playWhenReady == false && !resumes()) player?.play()
+    }
+
     /**
      * Read the station's plan again and go by it: the studio changed it (a tune request for the
      * station this phone is already on), the connection came back, or just time passed. On what is
