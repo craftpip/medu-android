@@ -146,6 +146,16 @@ class ConnectManagerTest {
     // ------------------------------------------------------------ the feed
 
     @Test
+    fun withTheScreenOffAndNothingPlayingItListensWhileMusicMayBeSentHere() = runTest {
+        val r = rig(foreground = false)
+        assertFalse(r.m.feedRunning)
+        r.m.setReachable(true); runCurrent()
+        assertTrue(r.m.feedRunning)
+        r.m.setReachable(false); runCurrent()
+        assertFalse(r.m.feedRunning)
+    }
+
+    @Test
     fun theFeedStaysUpOutOfSightWhileMusicPlaysHere() = runTest {
         // Locked or minimised while playing: a station change from another device must still arrive.
         val r = rig(foreground = false)

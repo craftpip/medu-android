@@ -97,6 +97,7 @@ class ConnectManager(
     private val commands = CommandQueue(scope)
     private val repo = DeviceRepository(scope, sockets, ::onList, onAuthFailure, log, pollMs, reconnectMs)
     private var foreground = false
+    private var reachable = false
     /** Music plays here, or a station is on: the feed stays up with the app out of sight, so another device can change the station. */
     private var playingHere = false
     private var watchers = 0
@@ -135,6 +136,16 @@ class ConnectManager(
     fun setPlayingHere(on: Boolean) {
         if (playingHere == on) return
         playingHere = on
+        updateFeed()
+    }
+
+    /**
+     * Other devices may send music here although nothing plays and the screen is off: a station
+     * comes in the device list, so the phone keeps listening to it as long as it can be picked.
+     */
+    fun setReachable(on: Boolean) {
+        if (reachable == on) return
+        reachable = on
         updateFeed()
     }
 
@@ -511,7 +522,7 @@ class ConnectManager(
         val a = api
         val following = _state.value.followingId != null
         val socket = a?.devicesSocketUrl() != null
-        val want = s != null && if (socket) foreground || following || playingHere else following || watchers > 0
+        val want = s != null && if (socket) foreground || following || playingHere || reachable else following || watchers > 0
         repo.run(if (want) s else null, a)
     }
 

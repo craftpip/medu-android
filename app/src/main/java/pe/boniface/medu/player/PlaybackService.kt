@@ -264,7 +264,7 @@ class PlaybackService : MediaSessionService() {
                 .collect { icon ->
                     if (notifications.icon == icon) return@collect
                     notifications.icon = icon
-                    session?.let { onUpdateNotification(it, false) }
+                    refreshNotification()
                 }
         }
         // Playing through an output that isn't Android's media output: the session's volume is
@@ -411,7 +411,9 @@ class PlaybackService : MediaSessionService() {
             onNotificationChangedCallback: androidx.media3.session.MediaNotification.Provider.Callback,
         ): androidx.media3.session.MediaNotification {
             inner.setSmallIcon(icon)
-            return inner.createNotification(mediaSession, customLayout, actionFactory, onNotificationChangedCallback)
+            // The cover arriving later: Media3 would decide about the foreground again by itself, and
+            // let go of it while paused. Asked again here instead (the cover is at hand by then).
+            return inner.createNotification(mediaSession, customLayout, actionFactory) { refreshNotification() }
         }
 
         override fun handleCustomCommand(session: MediaSession, action: String, extras: android.os.Bundle): Boolean =
@@ -439,9 +441,8 @@ class PlaybackService : MediaSessionService() {
      * phone. Without one, Android cuts a background app's network (Android 15: APP_BACKGROUND;
      * earlier: Doze), and the desktop can no longer reach the phone to move the music here.
      */
-    private fun stayReachable(session: MediaSession): Boolean {
-        // A notification is needed to stay in the foreground: this phone's queue, or the followed one.
-        if (!::exo.isInitialized || session.player.mediaItemCount == 0) return false
+    private fun stayReachable(): Boolean {
+        if (!::exo.isInitialized) return false
         val s = app.store.settings.value
         if (!s.allowRemote || s.offline || !app.medu.value) return false
         // Playing, listening to Echo, or recently paused / used: other devices may want this phone.
@@ -454,17 +455,40 @@ class PlaybackService : MediaSessionService() {
 
     /** Re-decide foreground now, and once more when the reachable window ends. */
     private fun recheckReachable() {
-        session?.let { onUpdateNotification(it, false) }
+        refreshNotification()
+        app.connect.setReachable(stayReachable())
         reachableEnd?.cancel()
         reachableEnd = main.launch {
             delay((lastUse() + REACHABLE_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0) + 1_000)
             // Long enough: let Android treat the idle player as idle again.
-            session?.let { onUpdateNotification(it, false) }
+            refreshNotification()
+            app.connect.setReachable(stayReachable())
         }
     }
 
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
-        super.onUpdateNotification(session, startInForegroundRequired || stayReachable(session))
+        val stay = stayReachable()
+        // Music that just moved away leaves the player stopped for a moment (or for good, with
+        // nothing to follow). Media3 would take the notification down and the service out of the
+        // foreground, and with the screen off Android never lets it back in: the next music sent
+        // here crashed the app (2026-12-18 01:21:14). What is up stays up until there is more to show.
+        val empty = session.player.mediaItemCount == 0 || session.player.playbackState == Player.STATE_IDLE
+        if (stay && empty) return
+        super.onUpdateNotification(session, startInForegroundRequired || stay)
+    }
+
+    /**
+     * Show the notification as things are now. Android may refuse the foreground to an app out of
+     * sight; Media3 allows for that in its own updates, this does in ours.
+     */
+    private fun refreshNotification() {
+        val s = session ?: return
+        try {
+            onUpdateNotification(s, false)
+        } catch (e: IllegalStateException) {
+            if (android.os.Build.VERSION.SDK_INT < 31 || e !is android.app.ForegroundServiceStartNotAllowedException) throw e
+            android.util.Log.w("MEDU", "Not allowed in the foreground now (${e.message})")
+        }
     }
 
     private fun pausedLocally() {
@@ -482,6 +506,7 @@ class PlaybackService : MediaSessionService() {
         remote?.close()
         remote = null
         app.remoteLink = null
+        app.connect.setReachable(false)
         echo?.close()
         echo = null
         volumeWatch?.let(contentResolver::unregisterContentObserver)
