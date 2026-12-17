@@ -167,6 +167,21 @@ class FmMoveTest {
     }
 
     @Test
+    fun aPauseThatCameBeforeItsStationIsFoundInTheNextList() {
+        fun list(tune: TuneRequest?) = DeviceList(listOf(phone.copy(tune = tune)))
+        val ask = TuneRequest("fm2", "req-1", at = 1_000.0)
+        val r = TuneRequests()
+        assertNull(r.pausedSince(list(ask), 1_000.0))
+        r.take(list(ask), 1_000.1)
+        assertNull(r.pausedSince(list(ask), 1_000.2))
+        assertEquals(true, r.pausedSince(list(ask.copy(paused = true)), 1_000.3))
+        assertNull(r.pausedSince(list(ask.copy(paused = true)), 1_000.4))
+        assertEquals(false, r.pausedSince(list(ask), 1_000.6))
+        // Long after, the commands themselves say it.
+        assertNull(r.pausedSince(list(ask.copy(paused = true)), 1_020.0))
+    }
+
+    @Test
     fun theTransferAnswerSaysWhenAStationMoved() {
         assertEquals(Moved("fm1"), movedOf("""{"from":"desk","to":"phone","item_id":"s1","station_id":"fm1","position_seconds":0.0}"""))
         assertEquals(Moved(), movedOf("""{"from":"desk","to":"phone","item_id":"s1","position_seconds":12.0}"""))

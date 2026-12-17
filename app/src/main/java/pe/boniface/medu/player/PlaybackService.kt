@@ -844,13 +844,15 @@ private class SessionPlayer(private val exo: ExoPlayer, private val app: pe.boni
     override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) { if (!app.fm.isLive) super.setShuffleModeEnabled(shuffleModeEnabled) }
 
     override fun play() {
+        // A station on its way here is what plays, never the song from before it.
+        if (app.fm.arrive(paused = false)) return
         // A station paused for a while: back to what is on air now.
         if (app.fm.resumes()) return
         super.play()
     }
 
     override fun pause() {
-        app.fm.quiet()
+        if (!app.fm.arrive(paused = true)) app.fm.quiet()
         super.pause()
     }
 

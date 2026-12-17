@@ -133,6 +133,19 @@ class TuneRequests(private val windowSec: Double = 60.0, private val kept: Int =
         return me.tune == null && nowSec - t.at < windowSec - 10
     }
 
+    /**
+     * The request last taken has since been paused (true) or played on (false), or null when
+     * nothing changed. The pause itself comes over another connection and may have been here
+     * before the request it was for (2026-12-17 23:51:57, by 25 ms, and was lost).
+     */
+    fun pausedSince(list: DeviceList?, nowSec: Double): Boolean? {
+        val t = current ?: return null
+        val now = list?.me?.tune?.takeIf { it.request == t.request } ?: return null
+        if (now.paused == t.paused) return null
+        current = now
+        return now.paused.takeIf { nowSec - t.at < 6 }
+    }
+
     /** The station to tune in to, or null. */
     fun take(list: DeviceList?, nowSec: Double): String? {
         val t = list?.me?.tune ?: return null

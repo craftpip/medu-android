@@ -323,6 +323,11 @@ class PlayerConnection(private val context: Context, private val app: AppContain
 
     fun toggle() {
         if (remote != null) return connect.togglePlay()
+        // A station is on its way here: pressed once it comes in paused, again and it plays after all.
+        if (app.fm.tuningIn) {
+            val pause = !app.fm.arrivingPaused
+            return withController { if (pause) pause() else play() }
+        }
         if (idle) return resumeHere()
         toggleLocal()
     }

@@ -176,6 +176,11 @@ class AppContainer(
                     android.util.Log.i("MEDU", "MĒDU FM: the station asked for was called off")
                     fm.silence()
                 }
+                when (tunes.pausedSince(list, fm.serverNowSec())) {
+                    true -> fm.hold()
+                    false -> fm.playOn()
+                    null -> {}
+                }
                 val id = tunes.take(list, fm.serverNowSec()) ?: return@collect
                 if (android.os.SystemClock.elapsedRealtime() - musicSentAt < 1_500) {
                     // A song was sent here a moment ago, over another connection: this list may be

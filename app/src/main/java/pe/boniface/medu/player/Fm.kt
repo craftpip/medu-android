@@ -760,6 +760,13 @@ class Fm(private val app: AppContainer) {
         }
     }
 
+    /** Paused from another device: the station here is, or comes in, paused. */
+    fun hold() {
+        if (arrive(paused = true)) return
+        player?.pause()
+        quiet()
+    }
+
     /** The station here (or coming in) was asked for again: it plays, if it was paused. */
     fun playOn() {
         if (arrive(paused = false)) return
