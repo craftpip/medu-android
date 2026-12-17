@@ -148,6 +148,25 @@ class FmMoveTest {
     }
 
     @Test
+    fun aRequestThatVanishesWhileFreshWasCalledOff() {
+        fun list(tune: TuneRequest?) = DeviceList(listOf(phone.copy(tune = tune)))
+        val ask = TuneRequest("fm2", "req-1", at = 1_000.0)
+        val r = TuneRequests()
+        assertEquals(false, r.calledOff(list(null), 1_000.0))
+        r.take(list(ask), 1_000.1)
+        assertEquals(false, r.calledOff(list(ask), 1_000.2))
+        assertEquals(false, r.calledOff(null, 1_000.2))
+        assertEquals(true, r.calledOff(list(null), 1_000.4))
+        assertEquals(false, r.calledOff(list(null), 1_000.5))
+        // Another station instead is a new request, not a calling off.
+        r.take(list(ask.copy(request = "req-2")), 1_001.0)
+        assertEquals(false, r.calledOff(list(ask.copy(request = "req-3")), 1_001.5))
+        // Forgotten by age: the station stays.
+        r.take(list(ask.copy(request = "req-4")), 1_001.0)
+        assertEquals(false, r.calledOff(list(null), 1_060.5))
+    }
+
+    @Test
     fun theTransferAnswerSaysWhenAStationMoved() {
         assertEquals(Moved("fm1"), movedOf("""{"from":"desk","to":"phone","item_id":"s1","station_id":"fm1","position_seconds":0.0}"""))
         assertEquals(Moved(), movedOf("""{"from":"desk","to":"phone","item_id":"s1","position_seconds":12.0}"""))

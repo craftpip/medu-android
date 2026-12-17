@@ -172,6 +172,10 @@ class AppContainer(
         }
         scope.launch(Dispatchers.Main) {
             connect.devices.collect { list ->
+                if (tunes.calledOff(list, fm.serverNowSec()) && fm.tuningIn) {
+                    android.util.Log.i("MEDU", "MĒDU FM: the station asked for was called off")
+                    fm.silence()
+                }
                 val id = tunes.take(list, fm.serverNowSec()) ?: return@collect
                 android.util.Log.i("MEDU", "MĒDU FM: asked to tune in to $id")
                 if (connect.target.value != null) player.pinTo(null)

@@ -116,6 +116,22 @@ class FmMoves(
  */
 class TuneRequests(private val windowSec: Double = 60.0, private val kept: Int = 32) {
     private val handled = LinkedHashSet<String>()
+    private var current: TuneRequest? = null
+
+    /**
+     * The request last taken is gone from this phone's entry while it was still fresh: something
+     * else was put on here after it. Commands and the device list come over two connections, so a
+     * list from before a song was sent here can arrive after the song (2026-12-17 22:53:51: the
+     * station then came in over it). True once.
+     */
+    fun calledOff(list: DeviceList?, nowSec: Double): Boolean {
+        val t = current ?: return false
+        val me = list?.me ?: return false
+        if (me.tune?.request == t.request) return false
+        current = null
+        // The server forgets a request after a minute by itself: that calls nothing off.
+        return me.tune == null && nowSec - t.at < windowSec - 10
+    }
 
     /** The station to tune in to, or null. */
     fun take(list: DeviceList?, nowSec: Double): String? {
@@ -123,6 +139,7 @@ class TuneRequests(private val windowSec: Double = 60.0, private val kept: Int =
         if (!handled.add(t.request)) return null
         while (handled.size > kept) handled.remove(handled.first())
         if (nowSec - t.at > windowSec) return null
+        current = t
         return t.stationId
     }
 }
