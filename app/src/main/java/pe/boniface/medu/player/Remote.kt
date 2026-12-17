@@ -338,7 +338,8 @@ class RemoteLink(
     private fun playstate(cmd: RemoteCommand.Playstate) {
         when (cmd.command) {
             // Meant to play counts as playing: while it buffers, PlayPause is a pause.
-            "PlayPause" -> if (player.playWhenReady) { commands++; player.pause(); app.fm.quiet() } else resume()
+            // So does a station still tuning in.
+            "PlayPause" -> if (player.playWhenReady || app.fm.tuningIn) { commands++; player.pause(); app.fm.quiet() } else resume()
             "Pause" -> {
                 commands++
                 player.pause()
@@ -357,7 +358,7 @@ class RemoteLink(
                 commands++
                 // A station moved away goes with its songs (or one still tuning in): none is left
                 // here to play as an ordinary song.
-                if (app.fm.isLive || app.fm.tuningIn || player.currentMediaItem?.let(Fm::fromStation) == true) app.fm.stop()
+                app.fm.silence()
                 player.pause()
                 player.stop()
                 val b = backend

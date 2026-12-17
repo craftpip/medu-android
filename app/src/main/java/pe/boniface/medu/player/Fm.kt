@@ -530,7 +530,20 @@ class Fm(private val app: AppContainer) {
         tuneJob = null
         tuning = null
         tuningId = null
+        dialled.clear()
         leaveStation()
+        // Also when no station was live yet: the static goes with the tune-in it covered.
+        sync(false)
+    }
+
+    /**
+     * The music moved to another device, or was stopped from one: silent here, at once. The dial
+     * goes too. Left up with nothing tuned it plays static, and one opened for a station moved
+     * here was still waiting for that station, so the static never ended (2026-12-17 20:00).
+     */
+    fun silence() {
+        stop()
+        close()
     }
 
     /**
@@ -855,6 +868,9 @@ class Fm(private val app: AppContainer) {
             tuneJob?.cancel()
             tuning = null
             tuningId = null
+            dialled.clear()
+            // No station here yet: the dial would play static over the silence.
+            if (live == null) close()
             sync(false)
         }
     }
