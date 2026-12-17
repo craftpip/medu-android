@@ -395,7 +395,10 @@ class RemoteLink(
     private fun play(cmd: RemoteCommand.Play) {
         val b = backend ?: return
         val now = cmd.mode == "PlayNow" || player.mediaItemCount == 0
-        if (now) commands++
+        if (now) {
+            commands++
+            app.musicSentAt = android.os.SystemClock.elapsedRealtime()
+        }
         // A station still tuning in (moved here a moment ago) gives way: what was played after
         // it is what plays (2026-12-17 18:04:16 the station came in over the song).
         if (now && app.fm.tuningIn) app.fm.silence()

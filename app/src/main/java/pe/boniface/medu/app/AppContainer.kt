@@ -177,6 +177,16 @@ class AppContainer(
                     fm.silence()
                 }
                 val id = tunes.take(list, fm.serverNowSec()) ?: return@collect
+                if (android.os.SystemClock.elapsedRealtime() - musicSentAt < 1_500) {
+                    // A song was sent here a moment ago, over another connection: this list may be
+                    // from before it. The server knows which came last.
+                    val request = list?.me?.tune?.request
+                    connect.fetchNow()
+                    if (connect.devices.value?.me?.tune?.request != request) {
+                        android.util.Log.i("MEDU", "MĒDU FM: $id gave way to the song sent here after it")
+                        return@collect
+                    }
+                }
                 android.util.Log.i("MEDU", "MĒDU FM: asked to tune in to $id")
                 if (connect.target.value != null) player.pinTo(null)
                 // Already on it: the studio changed what it plays, so its plan is read again.
@@ -198,6 +208,9 @@ class AppContainer(
     }
 
     private var probing: kotlinx.coroutines.Job? = null
+
+    /** When another device (or the server) last sent music to play here (elapsed ms). */
+    @Volatile var musicSentAt = -10_000L
 
     /** Ask the server whether it is a MĒDU Server; never blocks, keeps the answer in the session. */
     fun probeMedu() {
