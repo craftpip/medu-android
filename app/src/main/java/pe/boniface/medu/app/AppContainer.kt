@@ -176,7 +176,7 @@ class AppContainer(
                 android.util.Log.i("MEDU", "MĒDU FM: asked to tune in to $id")
                 if (connect.target.value != null) player.pinTo(null)
                 // Already on it: the studio changed what it plays, so its plan is read again.
-                if (fm.isOn(id)) fm.refresh() else fm.tuneIn(id)
+                if (fm.isOn(id)) fm.refresh() else fm.tuneIn(id, paused = list?.me?.tune?.paused == true)
             }
         }
         downloads = Downloads(context) { _backend.value }.also {
@@ -193,18 +193,31 @@ class AppContainer(
         _medu.value = s?.isMedu == true
     }
 
+    private var probing: kotlinx.coroutines.Job? = null
+
     /** Ask the server whether it is a MĒDU Server; never blocks, keeps the answer in the session. */
     fun probeMedu() {
         val b = _backend.value ?: return
         if (store.settings.value.offline) { _meduKnown.value = true; return }
         checkLibrary(b)
-        scope.launch {
-            val answer = b.meduProbe()
+        probing?.cancel()
+        probing = scope.launch {
+            var answer = b.meduProbe()
+            var wait = 2_000L
+            // No answer (the server is down, slow or restarting): keep asking. Started while it was
+            // down, the app took it for plain Jellyfin until started again: no Devices, and a
+            // station moved to this phone never arrived (2026-12-17).
+            while (answer == null) {
+                _meduKnown.value = true
+                kotlinx.coroutines.delay(wait)
+                // Out of signal for hours, not a burst of requests; a network coming up asks at once.
+                wait = (wait * 3 / 2).coerceAtMost(15_000L)
+                if (_session.value?.account != b.account || store.settings.value.offline) return@launch
+                answer = b.meduProbe()
+            }
             // Signed out or into another server meanwhile.
             val now = _session.value ?: return@launch
-            // No answer (out of signal, say): keep what we knew. Treating it as plain Jellyfin hid
-            // Devices and every MĒDU feature until the app restarted (the user, back home on Wi-Fi).
-            val found = answer ?: now.isMedu
+            val found = answer
             if (now.account == b.account && now.isMedu != found) setSession(now.withMedu(found))
             if (now.account == b.account) _meduKnown.value = true
             if (found && now.account == b.account) syncRadios()

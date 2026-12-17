@@ -213,6 +213,8 @@ class Fm(private val app: AppContainer) {
     private var idle: Job? = null
     private var ticker: Job? = null
     private var tuneJob: Job? = null
+    /** Paused while the station was still tuning in: it comes in paused, rather than not at all. */
+    private var arrivePaused = false
     private var asked: Pair<Float, Float>? = null
     private var placeHeard = -1f
     private var retriedAt = 0L
@@ -251,6 +253,7 @@ class Fm(private val app: AppContainer) {
     val isLive: Boolean get() = live != null
     /** A station is coming in (not live yet). */
     val tuningIn: Boolean get() = tuneJob?.isActive == true
+    val arrivingPaused: Boolean get() = arrivePaused
 
     /** The station this phone is tuned to, for playback reports (so other devices show it as live); null when not. */
     val tuned: TunedStation? get() = live?.tag
@@ -387,6 +390,7 @@ class Fm(private val app: AppContainer) {
             delay(HOLD_MS + 20)
             sync(false)
         }
+        arrivePaused = false
         tuneJob?.cancel()
         tuneJob = scope.launch {
             log("tuning in to $id")
@@ -416,7 +420,7 @@ class Fm(private val app: AppContainer) {
      * with the app on screen the meter shows, its needle gliding to the station and hunting about
      * it, through the static, until the station is heard.
      */
-    fun tuneIn(id: String) {
+    fun tuneIn(id: String, paused: Boolean = false) {
         val at = placeOf(id)
         if (foreground && app.connect.target.value == null && online && at != null && live?.id != id) {
             open()
@@ -427,6 +431,7 @@ class Fm(private val app: AppContainer) {
             sync(false)
         }
         tune(id)
+        if (paused) arrive(paused = true)
     }
 
     private fun play(station: FmStation, offset: Long, quiet: Boolean = false) {
@@ -466,7 +471,8 @@ class Fm(private val app: AppContainer) {
         p.repeatMode = Player.REPEAT_MODE_OFF
         p.setMediaItems(onAir.map { it.second }, 0, (at * 1000).toLong())
         p.prepare()
-        p.play()
+        if (arrivePaused) p.pause() else p.play()
+        arrivePaused = false
         applied = true
         lost = false
         wanted = false
@@ -526,6 +532,7 @@ class Fm(private val app: AppContainer) {
      * play or seek in, so nothing of the station is left in the queue to "play here" later.
      */
     fun stop() {
+        arrivePaused = false
         tuneJob?.cancel()
         tuneJob = null
         tuning = null
@@ -861,11 +868,22 @@ class Fm(private val app: AppContainer) {
         }
     }
 
+    /**
+     * Play or pause from another device while a station tunes in here: it comes in as asked (and
+     * silently meanwhile when paused). False when none is tuning in.
+     */
+    fun arrive(paused: Boolean): Boolean {
+        if (!tuningIn) return false
+        arrivePaused = paused
+        if (paused) quiet()
+        return true
+    }
+
     /** The listener paused: no static over the silence, even if a station was on its way. */
     fun quiet() {
         wanted = false
         if (tuning != null || tuneJob?.isActive == true) {
-            tuneJob?.cancel()
+            if (!arrivePaused) tuneJob?.cancel()
             tuning = null
             tuningId = null
             dialled.clear()

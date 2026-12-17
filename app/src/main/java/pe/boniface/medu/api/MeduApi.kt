@@ -104,11 +104,11 @@ class MeduClient(private val req: Requests, private val map: Mappers = Mappers(r
     // Unauthenticated and short: it only asks whether a MĒDU Server answers here.
     override suspend fun meduProbe(): Boolean? = withContext(Dispatchers.IO) {
         runCatching {
-            val client = req.http.client.newBuilder().callTimeout(2, TimeUnit.SECONDS).build()
+            val client = req.http.client.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
             client.newCall(Request.Builder().url(req.backendUrl("ready")).build()).execute().use { r ->
                 when {
                     // Bad gateway / unavailable / gateway timeout: the backend is down for now, not absent.
-                    r.code in 502..504 -> null
+                    r.code >= 500 || r.code == 408 || r.code == 429 -> null
                     !r.isSuccessful -> false
                     else -> runCatching {
                         Net.json.parseToJsonElement(r.body?.string().orEmpty()).jsonObject["status"]?.jsonPrimitive?.content == "ready"
