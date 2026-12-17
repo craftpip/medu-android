@@ -378,6 +378,9 @@ class RemoteLink(
         val b = backend ?: return
         val now = cmd.mode == "PlayNow" || player.mediaItemCount == 0
         if (now) commands++
+        // A station still tuning in (moved here a moment ago) gives way: what was played after
+        // it is what plays (2026-12-17 18:04:16 the station came in over the song).
+        if (now && app.fm.tuningIn) app.fm.quiet()
         val mine = commands
         main.launch {
             val tracks = withContext(Dispatchers.IO) { runCatching { b.tracksById(cmd.ids) }.getOrDefault(emptyList()) }
