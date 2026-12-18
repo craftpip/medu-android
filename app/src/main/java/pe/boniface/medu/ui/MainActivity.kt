@@ -483,7 +483,11 @@ class Actions(
     private suspend fun playHere(b: MusicBackend, all: List<Device>, from: Device?) {
         val me = all.firstOrNull { it.current }
         // A device on a station: tune in here, where the station has got to (never its song from a seek bar).
-        if (me != null) planFmMove(from, me, null)?.let { return fmMoves().run(it) }
+        // The server moves it, as it moves songs, so it knows where the station is going: taken
+        // by this phone alone, the other device's "play here" a second later was answered with
+        // "it is here already" and did nothing (2026-12-18 11:42:31). Only when the server can't
+        // reach this phone does the phone take the station by itself.
+        val station = me?.let { planFmMove(from, it, null) }
         player.pinTo(null)
         val resume = from?.playing ?: from?.resume
         if (from == null && player.local.track != null) {
@@ -492,7 +496,7 @@ class Actions(
             return
         }
         // The queue as it is there, read before the move: the fallback below plays it here.
-        val queue = from?.let { f -> runCatching { b.deviceQueue(f) }.getOrNull() }
+        val queue = from?.takeIf { station == null }?.let { f -> runCatching { b.deviceQueue(f) }.getOrNull() }
         if (me != null && app.store.settings.value.allowRemote) {
             // The server moves the music by pushing "play" down this phone's socket: make sure it's up.
             val link = app.remoteLink
@@ -517,6 +521,7 @@ class Actions(
                 android.util.Log.i("MEDU", "Devices: socket not up; playing here directly")
             }
         }
+        station?.let { return fmMoves().run(it) }
         // The server can't reach this phone: play the queue here, from where it was, and stop it there.
         if (resume == null && queue == null) return player.transferFailed()
         if (from?.playing != null) player.command(from, pe.boniface.medu.data.PartyAction.PAUSE)
