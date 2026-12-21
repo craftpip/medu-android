@@ -335,6 +335,9 @@ private fun deviceListOf(o: JsonObject, image: CoverUrl): DeviceList {
     val last = (o["last_state"] as? JsonObject)?.let { j ->
         runCatching { Net.json.decodeFromJsonElement(LastStateBody.serializer(), j) }.getOrNull()
     }?.let { lastStateOf(it, devices, image) }
+        // Only what the active device has now: never another device's older music (2026-12-21
+        // the phone took the computer's paused station instead of sending its own song there).
+        ?.takeIf { it.deviceId == id }
     return DeviceList(devices, id, reported || devices.any { it.active }, last, "last_state" in o)
 }
 
@@ -378,7 +381,9 @@ private fun deviceBodies(body: PartyDevicesBody, image: CoverUrl): List<Device> 
             fm = p.fm?.takeIf { it.id.isNotEmpty() }?.let { TunedStation(it.id, it.name.orEmpty(), it.frequency.orEmpty()) },
         )
     }
-    return body.devices.filter { it.deviceId.isNotEmpty() }.map { d ->
+    // Devices that aren't connected aren't listed, and no other device's last music is kept:
+    // what another device played before is never shown or brought here (2026-12-21).
+    return body.devices.filter { it.deviceId.isNotEmpty() && (it.online || it.current) }.map { d ->
         Device(
             id = d.deviceId,
             sessionId = d.sessionId,
@@ -389,7 +394,7 @@ private fun deviceBodies(body: PartyDevicesBody, image: CoverUrl): List<Device> 
             current = d.current,
             lastSeen = d.lastSeen,
             playing = playback(d.nowPlaying),
-            resume = playback(d.resume),
+            resume = if (d.current) playback(d.resume) else null,
             volume = d.volume?.let { Math.round(it).toInt().coerceIn(0, 100) },
             muted = d.muted,
             active = d.active == true,

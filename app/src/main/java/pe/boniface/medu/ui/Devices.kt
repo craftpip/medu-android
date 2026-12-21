@@ -55,13 +55,15 @@ fun deviceIcon(d: Device): ImageVector = when {
 }
 
 /** "Tum Hi Ho · Arijit Singh", "paused", "offline · last: Kesariya"… */
-fun deviceLine(d: Device): String {
+/** [songs]: what it plays is shown; for the other devices in the list only whether it plays. */
+fun deviceLine(d: Device, songs: Boolean = true): String {
     val p = d.playing
     return when {
+        p != null && !songs -> if (p.paused) "paused" else "playing"
         p != null -> listOf(p.track.title, p.track.artist).filter { it.isNotEmpty() }.joinToString(" · ") + if (p.paused) " · paused" else ""
-        !d.online -> "offline" + (d.resume?.let { " · last: ${it.track.title}" } ?: "")
+        !d.online -> "offline"
         !d.controllable -> "can't be controlled"
-        d.resume != null -> "idle · last: ${d.resume.track.title}"
+        d.resume != null && songs -> "idle · last: ${d.resume.track.title}"
         else -> "idle"
     }
 }
@@ -166,11 +168,12 @@ fun DevicesContent(
             if (others.isNotEmpty()) SubHeader("Select another device")
             for (d in others) {
                 DeviceRow(
-                    d, active = false,
-                    resumable = pick.track == null && !d.online && d.resume != null,
+                    d, active = false, songs = d.current,
                     onForget = if (pick.track == null && !d.online && !d.current) ({ onForget(d) }) else null,
                 ) {
-                    if (pick.track == null && !d.online && d.resume != null) a.continueHere(d, list)
+                    // A tap sends the music to that device, never brings its music here: an offline
+                    // one says so (2026-12-21 a tap on the computer took its station to the phone).
+                    if (!d.current && !d.online) a.toast("${d.name} is offline. Open MĒDU on it to play there")
                     else a.pickDevice(d, list, pick.track)
                     onDismiss()
                 }
@@ -184,13 +187,13 @@ fun DevicesContent(
 }
 
 @Composable
-private fun DeviceRow(d: Device, active: Boolean, resumable: Boolean = false, volume: (@Composable () -> Unit)? = null, onForget: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun DeviceRow(d: Device, active: Boolean, songs: Boolean = true, volume: (@Composable () -> Unit)? = null, onForget: (() -> Unit)? = null, onClick: () -> Unit) {
     val usable = d.current || (d.online && d.controllable)
     ListRow(
         if (d.current) "This phone · ${d.name}" else d.name,
-        Modifier.dimmed(!usable && !resumable),
+        Modifier.dimmed(!usable),
         height = RowHeight.media,
-        subtitle = if (volume == null) deviceLine(d) else null,
+        subtitle = if (volume == null) deviceLine(d, songs) else null,
         supportingContent = volume,
         leading = {
             Box(
@@ -220,7 +223,7 @@ private fun DeviceRow(d: Device, active: Boolean, resumable: Boolean = false, vo
             }
         }),
         endPadding = if (onForget != null) IconButtonEdge else Gutter,
-        enabled = usable || active || resumable,
+        enabled = usable || active,
         onClick = onClick,
     )
 }
