@@ -71,6 +71,23 @@ class NowPlayingScreenshotTest {
         androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.padding(horizontal = pe.boniface.medu.ui.design.Gutter)) { QueueView(state) }
     }
 
+    /** Dragging a song's grip down past the next song puts it under that song, there and then. */
+    @Test fun draggingAGripMovesTheSong() {
+        compose.setContent { WithApp(true) { QueueView(Fixtures.local().copy(queue = listOf(Fixtures.song, Fixtures.next, Fixtures.long, Fixtures.noArt))) } }
+        fun top(text: String) = compose.onNodeWithText(text, substring = true).getBoundsInRoot().top
+        assertTrue(top("Kesariya") < top("Tum Hi Ho"))
+        val row = top("Tum Hi Ho") - top("Kesariya")
+        // While a song is held the list checks its edges every frame: the clock is stepped by hand.
+        compose.mainClock.autoAdvance = false
+        compose.onAllNodesWithTag("queue-grip", useUnmergedTree = true)[0].performTouchInput {
+            down(center)
+            moveBy(androidx.compose.ui.geometry.Offset(0f, viewConfiguration.touchSlop + 2f))
+            moveBy(androidx.compose.ui.geometry.Offset(0f, row.toPx() * 0.8f))
+        }
+        compose.mainClock.advanceTimeBy(400)
+        assertTrue("the dragged song did not go under the next one", top("Kesariya") > top("Tum Hi Ho"))
+    }
+
     @Test fun playlistSource() = np("playlist-source", Fixtures.local().copy(source = pe.boniface.medu.data.PlaybackSource("Playlist", "Evening favorites", "p1")))
     @Test fun albumSource() = np("album-source", Fixtures.local().copy(source = pe.boniface.medu.data.PlaybackSource("Album", "Time To Reboot", "a1")))
     @Test fun radioSource() = np("radio-source", Fixtures.local().copy(source = pe.boniface.medu.data.PlaybackSource("Mix", "Late night"), radio = true))

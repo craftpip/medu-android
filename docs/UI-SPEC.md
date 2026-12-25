@@ -250,7 +250,7 @@ Headings and rows are inset `Space.s` inside the gutter.
 
 | Variant | Condition | Contents |
 |---|---|---|
-| **Local** (`:729-770`) | `remote == null` | "Now Playing" · current QueueRow (accent background, bars overlay) · `NextUpHeader` text: `radio` → "Next Up · Radio", empty → "Next Up", else "Next Up · N" · Clear when `upcoming` not empty · note "Nothing queued after this track" when empty · upcoming rows, swipe-to-remove (red background only while swiping, `:760`) |
+| **Local** (`:729-770`) | `remote == null` | "Now Playing" · current QueueRow (accent background, bars overlay) · `NextUpHeader` text: `radio` → "Next Up · Radio", empty → "Next Up", else "Next Up · N" · Clear when `upcoming` not empty · note "Nothing queued after this track" when empty · upcoming rows, swipe-to-remove (red background only while swiping, `:760`), each with a grip at its end (`QueueGrip`, 36 dp): dragging it up or down moves the song, the other rows slide out of its way, and the list scrolls when it is held at the top or bottom edge. The playing row keeps the grip's width free, so the durations stay in one column |
 | **Remote, queue fetched** (`RemoteQueue`, `:775-788`) | `remote != null && remote.liveQueue != null` | Same as local but read-only: no Clear (slot invisible), no swipe, menu without `queueIndex` |
 | **Remote, queue not yet fetched** (`:721-726`) | `remote != null && liveQueue == null` | "Now Playing" · current row · heading "Queue · N tracks" / "Queue · 1 track" / "Queue" (`queueLength` null) · note "Music is playing on X." |
 

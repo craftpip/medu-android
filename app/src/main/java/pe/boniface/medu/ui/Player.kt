@@ -110,6 +110,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
@@ -1463,6 +1464,20 @@ internal fun QueueView(state: PlayerUi, fm: FmUi = FmUi()) {
             removed = null
         }
     }
+    // Keyed by the song (and which time it comes, should it come twice), not by its place: on
+    // Next the rows slide up one, instead of every row being taken for a new one.
+    val keys = upcomingKeys(state.upcoming)
+    // A song dragged by its grip: the order is kept here until the player has it.
+    val drag = remember(list) { QueueDrag(list) }
+    val haptic = LocalHapticFeedback.current
+    drag.onStep = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+    LaunchedEffect(keys) {
+        drag.playerKeys = keys
+        drag.playerChanged()
+    }
+    val edgeStep = with(LocalDensity.current) { 14.dp.toPx() }
+    LaunchedEffect(drag.key) { if (drag.key != null) drag.scrollAtEdges(edgeStep) }
+    val shown = drag.rows ?: keys.zip(state.upcoming)
     LazyColumn(state = list, modifier = Modifier.fillMaxSize().queueFade(list), contentPadding = PaddingValues(bottom = QueueFade)) {
         item { QueueHeading("Now Playing") }
         state.track?.let { t ->
@@ -1470,7 +1485,7 @@ internal fun QueueView(state: PlayerUi, fm: FmUi = FmUi()) {
             // instead of the old one fading out over the new one.
             item(key = "now") {
                 // With a More button like the rows below, so the durations line up in one column.
-                Box(Modifier.animateItem()) { QueueRow(t, current = true, playing = state.isPlaying, dim = false, onClick = a.player::toggle, onMore = { a.trackMenu = TrackMenu(t) }) }
+                Box(Modifier.animateItem()) { QueueRow(t, current = true, playing = state.isPlaying, dim = false, onClick = a.player::toggle, onMore = { a.trackMenu = TrackMenu(t) }, gripSlot = true) }
             }
         }
         item {
@@ -1485,29 +1500,46 @@ internal fun QueueView(state: PlayerUi, fm: FmUi = FmUi()) {
             )
         }
         if (state.upcoming.isEmpty() && removed == null) item { QueueNote("Nothing queued after this track") }
-        // Keyed by the song (and which time it comes, should it come twice), not by its place: on
-        // Next the rows slide up one, instead of every row being taken for a new one.
-        val keys = upcomingKeys(state.upcoming)
         // A song just swiped away leaves Undo in its place for a few seconds.
-        val undoAt = removed?.let { (it.fromCurrent - 1).coerceIn(0, state.upcoming.size) } ?: state.upcoming.size
-        fun rows(range: IntRange) = items(range.count(), key = { keys[range.first + it] }) { k ->
+        val undoAt = removed?.let { (it.fromCurrent - 1).coerceIn(0, shown.size) } ?: shown.size
+        fun rows(range: IntRange) = items(range.count(), key = { shown[range.first + it].first }) { k ->
             val i = range.first + k
-            val t = state.upcoming[i]
+            val (key, t) = shown[i]
             val index = state.index + 1 + i
             val at by rememberUpdatedState(index)
             val now by rememberUpdatedState(state.index)
+            val rowsNow by rememberUpdatedState(shown)
+            val dragged = drag.key == key
             SwipeRemoveRow(
                 onRemove = {
                     a.player.removeAt(at)
                     removed = RemovedSong(t, at - now)
                 },
-                modifier = Modifier.animateItem(),
+                // The dragged row follows the finger above the others, which slide out of its way.
+                modifier = if (dragged) Modifier.zIndex(1f).graphicsLayer { translationY = drag.dy }
+                    .background(C.p.raised, RoundedCornerShape(Radius.m))
+                else Modifier.animateItem(),
             ) {
                 QueueRow(t, current = false, playing = false, dim = false, onClick = {
                     a.player.jumpTo(index)
                     // The picked song is now playing at the top: go back up to it.
                     scope.launch { list.animateScrollToItem(0) }
-                }, onMore = { a.trackMenu = TrackMenu(t, queueIndex = index) })
+                }, onMore = { a.trackMenu = TrackMenu(t, queueIndex = index) }, grip = {
+                    QueueGrip(
+                        onStart = {
+                            // Undo's row would sit in the way; what was removed stays removed.
+                            removed = null
+                            if (drag.start(key, rowsNow)) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        },
+                        onDrag = drag::dragBy,
+                        onEnd = {
+                            drag.drop(scope) { from, to ->
+                                val first = a.player.state.value.index + 1
+                                a.player.move(first + from, first + to)
+                            }
+                        },
+                    )
+                })
             }
         }
         rows(0 until undoAt)
@@ -1519,7 +1551,7 @@ internal fun QueueView(state: PlayerUi, fm: FmUi = FmUi()) {
                 }, Modifier.animateItem())
             }
         }
-        rows(undoAt until state.upcoming.size)
+        rows(undoAt until shown.size)
     }
 }
 
@@ -1619,7 +1651,7 @@ private fun QueueNote(text: String) = Dim(text, Modifier.padding(horizontal = Sp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun QueueRow(t: pe.boniface.medu.data.Track, current: Boolean, playing: Boolean, dim: Boolean, onClick: () -> Unit, onMore: (() -> Unit)? = null, showDuration: Boolean = true) {
+private fun QueueRow(t: pe.boniface.medu.data.Track, current: Boolean, playing: Boolean, dim: Boolean, onClick: () -> Unit, onMore: (() -> Unit)? = null, showDuration: Boolean = true, gripSlot: Boolean = false, grip: (@Composable () -> Unit)? = null) {
     val haptic = LocalHapticFeedback.current
     Row(
         Modifier
@@ -1648,6 +1680,8 @@ private fun QueueRow(t: pe.boniface.medu.data.Track, current: Boolean, playing: 
             Text(t.artist, color = C.p.textDim, style = Typo.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (showDuration && t.durationMs > 0) Text(formatTime(t.durationMs), color = C.p.textFaint, style = Typo.labelMedium, modifier = Modifier.dimmed(dim).padding(start = Space.s))
+        // The grip that reorders the queue; the playing row keeps its width free ([gripSlot]).
+        if (grip != null) grip() else if (gripSlot) Spacer(Modifier.width(QueueGripWidth))
     }
 }
 
