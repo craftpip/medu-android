@@ -170,6 +170,12 @@ fun HomeScreen() {
     val recentRadios = if (medu) recentOrder.mapNotNull { k -> saved.find { it.key == k } } else emptyList()
     // Radios played or removed on the user's other devices.
     LaunchedEffect(medu) { if (medu) a.app.syncRadios() }
+    // The radio stations (MĒDU FM): the whole dial, and those tuned in to on this phone lately.
+    val fmAvailable by a.app.fm.available.collectAsStateWithLifecycle()
+    val fmStations = (a.app.fm.stations.collectAsStateWithLifecycle().value).orEmpty()
+    val fmRecent = settings.fmRecent.mapNotNull { id -> fmStations.find { it.id == id } }
+    val wantsFm = visible.any { it.id == "fm-recent" || it.id == "fm-stations" }
+    LaunchedEffect(fmAvailable, wantsFm) { if (fmAvailable && wantsFm) a.app.fm.load() }
 
     // The first frame of Home is final above the fold (UI-SPEC V7): it waits (at most
     // HOME_SETTLE_MS) for the MĒDU probe and the loads that add sections at the top. What arrives
@@ -235,6 +241,15 @@ fun HomeScreen() {
                             Column {
                                 SectionHeader(title, first = first, onMore = { a.nav.go(Route.Radio) })
                                 RecentRadios(recentRadios, a::playRadio)
+                            }
+                        }
+                        "fm-recent", "fm-stations" -> {
+                            val list = if (section.id == "fm-recent") fmRecent else fmStations
+                            if (list.isNotEmpty()) item(key = section.id) {
+                                Column {
+                                    SectionHeader(title, first = first, onMore = { a.nav.go(Route.Fm) })
+                                    FmShelf(list)
+                                }
                             }
                         }
                         "played-playlists", "updated-playlists" -> item(key = section.id) {

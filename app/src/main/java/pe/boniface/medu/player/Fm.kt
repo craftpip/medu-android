@@ -421,6 +421,7 @@ class Fm(private val app: AppContainer) {
      * it, through the static, until the station is heard.
      */
     fun tuneIn(id: String, paused: Boolean = false) {
+        app.store.update { it.copy(fmRecent = pe.boniface.medu.data.fmHeard(it.fmRecent, id)) }
         val at = placeOf(id)
         if (foreground && app.connect.target.value == null && online && at != null && live?.id != id) {
             open()

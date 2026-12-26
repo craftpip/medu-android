@@ -150,19 +150,41 @@ fun FmScreen() {
     }
 }
 
+/** Home's rows of stations (Radios, Recently Heard Radios): the FM page's tiles, side by side. */
+@Composable
+fun FmShelf(stations: List<FmStation>) {
+    val a = LocalActions.current
+    val ui by a.app.fm.ui.collectAsStateWithLifecycle()
+    val remote by a.app.connect.remote.collectAsStateWithLifecycle()
+    val liveId = if (remote != null) remote?.fm?.id else ui.liveId
+    androidx.compose.foundation.lazy.LazyRow(
+        Modifier.testTag("fm-shelf"),
+        contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(Space.m),
+    ) {
+        items(stations.size, key = { stations[it].id }) { i ->
+            val s = stations[i]
+            val live = liveId == s.id
+            FmTile(
+                s, live, live && remote == null && ui.loading, live && (remote?.playing ?: a.app.player.local.isPlaying),
+                Modifier.width(148.dp),
+            ) { if (live) a.nowPlaying = true else a.tuneFm(s.id) }
+        }
+    }
+}
+
 /**
  * A station as on the desktop's FM page: the song on air's artwork filling a square, washed in its
  * own colour, the frequency large at the top and the name and what's on air at the bottom; the live
  * one ringed in the accent with LIVE and moving bars.
  */
 @Composable
-private fun FmTile(s: FmStation, live: Boolean, loading: Boolean, playing: Boolean, onClick: () -> Unit) {
+private fun FmTile(s: FmStation, live: Boolean, loading: Boolean, playing: Boolean, modifier: Modifier = Modifier.fillMaxWidth(), onClick: () -> Unit) {
     val now = s.onAir.firstOrNull()?.track
     val art = now?.imageUrl
     val wash = artworkColor(art, dark = true) ?: Color(stationColors(s.id).second)
     val shape = RoundedCornerShape(Radius.l)
     Box(
-        Modifier.fillMaxWidth().aspectRatio(1f).clip(shape)
+        modifier.aspectRatio(1f).clip(shape)
             .then(if (live) Modifier.border(2.dp, C.p.accent, shape) else Modifier)
             .background(wash).clickable(onClick = onClick).testTag("fm-${s.id}"),
     ) {

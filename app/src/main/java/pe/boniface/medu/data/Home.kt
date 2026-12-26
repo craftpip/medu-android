@@ -7,6 +7,8 @@ import java.time.OffsetDateTime
 val HOME_SECTIONS: List<Pair<String, String>> = listOf(
     "suggestions" to "Suggestions",
     "recent-radios" to "Recent Mixes",
+    "fm-recent" to "Recently Heard Radios",
+    "fm-stations" to "Radios",
     "played-playlists" to "Recently Played Playlists",
     "updated-playlists" to "Recently Updated / Added Playlists",
     "new-releases" to "New Releases",
@@ -14,6 +16,10 @@ val HOME_SECTIONS: List<Pair<String, String>> = listOf(
     "random" to "Try This Out",
     "new-artists" to "New Artists",
 )
+
+/** Station [id] was tuned in to: it is the latest heard (Home's Recently Heard Radios), at most 12 kept. */
+fun fmHeard(recent: List<String>, id: String): List<String> =
+    if (recent.firstOrNull() == id) recent else (listOf(id) + recent.filter { it != id }).take(12)
 
 fun homeSectionTitle(id: String): String = HOME_SECTIONS.firstOrNull { it.first == id }?.second ?: id
 

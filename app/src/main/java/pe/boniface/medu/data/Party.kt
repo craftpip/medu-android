@@ -39,6 +39,8 @@ data class Device(
     val repeatMode: Int? = null,
     /** A MĒDU FM station this device has been asked to tune in to (for 60 s after the ask), or null. */
     val tune: TuneRequest? = null,
+    /** The endless mix that came with music moved to this device (for 60 s after the move), or null. */
+    val mix: MixSent? = null,
 ) {
     val kind: DeviceKind get() = deviceKind(client)
 }
@@ -79,6 +81,14 @@ data class TunedStation(val id: String, val name: String, val frequency: String 
  * (epoch s). The MĒDU app on that device tunes in itself, once per request.
  */
 data class TuneRequest(val stationId: String, val request: String, val at: Double, /** Paused on its way here: it arrives paused. */ val paused: Boolean = false, /** Only the schedule changed: nothing to start playing for. */ val reread: Boolean = false)
+
+/**
+ * An endless mix moved to a device with its music (`mix` in the devices snapshot): the radio
+ * [session] its queue was topped up from where it came from, the [library] it plays from
+ * (null = All Libraries), and the song that moved ([itemId]). The MĒDU app on that device keeps
+ * the mix going, so the music doesn't end with the last song that was queued.
+ */
+data class MixSent(val session: String, val library: String?, val itemId: String, val request: String, val at: Double)
 
 /** What `POST /devices/transfer` did: [stationId] when the source was on an FM station, which moved as a station (a tune request), not as its song. */
 data class Moved(val stationId: String? = null)
@@ -296,6 +306,16 @@ internal data class PartyDeviceBody(
     val shuffle: Boolean? = null,
     val repeat: String? = null,
     val tune: PartyTuneBody? = null,
+    val mix: PartyMixBody? = null,
+)
+
+@Serializable
+internal data class PartyMixBody(
+    val session: String = "",
+    val library: String? = null,
+    @SerialName("item_id") val itemId: String = "",
+    val request: String = "",
+    val at: Double = 0.0,
 )
 
 @Serializable
@@ -401,6 +421,7 @@ private fun deviceBodies(body: PartyDevicesBody, image: CoverUrl): List<Device> 
             shuffle = d.shuffle,
             repeatMode = repeatFromWord(d.repeat),
             tune = d.tune?.takeIf { it.stationId.isNotEmpty() && it.request.isNotEmpty() }?.let { TuneRequest(it.stationId, it.request, it.at, it.paused, it.reread) },
+            mix = d.mix?.takeIf { it.itemId.isNotEmpty() && it.request.isNotEmpty() }?.let { MixSent(it.session, it.library, it.itemId, it.request, it.at) },
         )
     }
 }
@@ -441,6 +462,8 @@ data class PlayState(
     val index: Int,
     /** The MĒDU FM station this phone is tuned to (the report is for one of its songs), or null. */
     val fm: TunedStation? = null,
+    /** The endless mix the queue is topped up from, so it goes on where the music is moved to. */
+    val radio: SavedRadio? = null,
 )
 
 /** Reports must stay under 64 KB for the server to record them. */
@@ -476,6 +499,16 @@ fun reportBody(trackId: String, positionMs: Long, paused: Boolean, state: PlaySt
             m["PlaylistItemId"] = JsonPrimitive("q${state.index}")
         }
         // Tuned to a station: other devices show it as live radio rather than as an ordinary song.
+        // An endless mix: the device the music is moved to keeps it going.
+        state.radio?.let { r ->
+            m["MeduRadio"] = JsonObject(
+                mapOf(
+                    "Session" to JsonPrimitive(r.session),
+                    "Title" to JsonPrimitive(""),
+                    "Library" to (if (r.libraryId.isEmpty()) kotlinx.serialization.json.JsonNull else JsonPrimitive(r.libraryId)),
+                ),
+            )
+        }
         state.fm?.let { s ->
             m["MeduFm"] = JsonObject(
                 mapOf("Id" to JsonPrimitive(s.id), "Name" to JsonPrimitive(s.name), "Frequency" to JsonPrimitive(s.frequency)),

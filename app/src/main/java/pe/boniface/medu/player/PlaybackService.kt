@@ -597,6 +597,7 @@ class PlaybackService : MediaSessionService() {
                 index = player.currentMediaItemIndex.coerceAtLeast(0),
                 // Tuned to a station (its songs, even while it is still coming in): reported as live radio.
                 fm = app.fm.tuned,
+                radio = if (app.fm.tuned == null) app.player.radioSnapshot() else null,
             )
         }
 

@@ -172,6 +172,17 @@ class AppContainer(
         }
         scope.launch(Dispatchers.Main) {
             connect.devices.collect { list ->
+                // Music moved here from a mix: the mix goes on here, topped up as it was there
+                // (as a plain list it ended with its last song). Looked at with every list while
+                // the move is fresh, as the list can come before the music.
+                list?.me?.mix?.let { mix ->
+                    val p = player.state.value
+                    val fresh = kotlin.math.abs(fm.serverNowSec() - mix.at) < 60
+                    if (fresh && p.remote == null && !p.radio && !fm.ui.value.live && p.queue.any { it.id == mix.itemId }) {
+                        android.util.Log.i("MEDU", "Mix: carries on here with the music moved here")
+                        player.startRadio(mix.session, exhausted = mix.session.isEmpty(), library = mix.library ?: "")
+                    }
+                }
                 if (tunes.calledOff(list, fm.serverNowSec()) && fm.tuningIn) {
                     android.util.Log.i("MEDU", "MĒDU FM: the station asked for was called off")
                     fm.silence()

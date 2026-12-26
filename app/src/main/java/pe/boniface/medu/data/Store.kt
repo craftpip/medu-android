@@ -28,6 +28,8 @@ data class Settings(
     val crossfade: Int = 0,
     /** Home sections in the chosen order, with whether each is shown. */
     val home: List<HomeSection> = defaultHome(),
+    /** The radio stations tuned in to on this phone, the latest first. */
+    val fmRecent: List<String> = emptyList(),
     /** Per playlist: true = newest entries first (reversed), false = the server's order. Unset = descending. */
     val playlistDescending: Map<String, Boolean> = emptyMap(),
     /** The Playlists page's order: "name" (A–Z), "played" (recently played) or "added" (recently added). */
